@@ -1,7 +1,8 @@
 import type { MedolImportReference, MedolSource } from './dslParser';
 
 const loadBuiltinMedol = async (fileName: string): Promise<string> => {
-  if (typeof window === 'undefined') {
+  // Direct Node CLI imports read source files. Vite SSR uses the bundled raw imports below.
+  if (typeof window === 'undefined' && !import.meta.env?.SSR) {
     const importNodeModule = new Function('specifier', 'return import(specifier)') as (
       specifier: string
     ) => Promise<typeof import('node:fs')>;

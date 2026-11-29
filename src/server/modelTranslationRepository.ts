@@ -66,6 +66,10 @@ const upsertTranslation = database.prepare(`
     updated_at = CURRENT_TIMESTAMP
 `);
 
+export const listModelTranslationLocales = (workspaceId: string): string[] =>
+  (database.prepare('SELECT DISTINCT locale FROM model_translations WHERE workspace_id = ? ORDER BY locale')
+    .all(normalizeWorkspaceId(workspaceId)) as { locale: string }[]).map(row => row.locale);
+
 export const readModelTranslations = (scope: TranslationScope): ModelTranslations => {
   const rows = selectTranslations.all(
     normalizeWorkspaceId(scope.workspaceId),

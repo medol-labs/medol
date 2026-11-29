@@ -67,3 +67,19 @@ test('resolves final translations from edited model translation document before 
     '活跃成员数'
   );
 });
+
+test('discovers translation locales across workspace revisions without mixing workspaces', () => {
+  const workspaceId = 'locale-discovery';
+  for (const locale of ['zh-CN', 'ja-JP']) {
+    translationRepository.upsertModelTranslations({
+      workspaceId, sourceHash: 'older', locale, translations: { 'Order Catalog': locale }
+    });
+  }
+  translationRepository.upsertModelTranslations({
+    workspaceId: 'other', sourceHash: 'older', locale: 'fr-FR', translations: { 'Order Catalog': 'Catalogue' }
+  });
+  documentRepository.createModelingDocument({
+    workspaceId, title: 'English glossary', kind: 'model-translations', language: 'en', markdown: '# Glossary'
+  });
+  assert.deepEqual(resolver.listResolvedModelTranslationLocales(workspaceId), ['en', 'ja-JP', 'zh-CN']);
+});

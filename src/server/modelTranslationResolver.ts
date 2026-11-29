@@ -7,11 +7,20 @@ import {
   readModelingDocument
 } from './modelingDocumentRepository';
 import {
+  listModelTranslationLocales,
   readModelTranslations,
   readReusableModelTranslations,
   upsertModelTranslations,
   type TranslationScope
 } from './modelTranslationRepository';
+
+export const listResolvedModelTranslationLocales = (workspaceId: string): string[] =>
+  [...new Set([
+    ...listModelTranslationLocales(workspaceId),
+    ...listModelingDocuments(workspaceId)
+      .filter(document => document.kind === 'model-translations')
+      .map(document => document.language)
+  ])].sort();
 
 export interface ResolvedModelTranslations {
   translations: ModelTranslations;

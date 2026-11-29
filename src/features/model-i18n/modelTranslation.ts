@@ -383,7 +383,7 @@ const titleCase = (value: string): string =>
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
 
-const normalizeModelTranslations = (
+export const normalizeModelTranslations = (
   locale: string,
   translations: ModelTranslations
 ): ModelTranslations => {

@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { hashMedolSource } from '../../../features/documentation/documentReferences';
 import {
   buildModelTranslationCatalog,
+  normalizeModelTranslations,
   withCodegenTranslations,
   type ModelTranslations
 } from '../../../features/model-i18n/modelTranslation';
@@ -9,7 +10,7 @@ import { modelToCodegenModel, type CodegenModel } from '../../../lib/codegenMode
 import { parseMedol } from '../../../lib/dslParser';
 import { withCodegenProvenance } from '../../../lib/codegenProvenance';
 import { FieldSourceValidationError } from '../../../lib/fieldLineage';
-import { readResolvedModelTranslations } from '../../../server/modelTranslationResolver';
+import { listResolvedModelTranslationLocales, readResolvedModelTranslations } from '../../../server/modelTranslationResolver';
 import {
   listModelingWorkspaces,
   readModelingWorkspace,
@@ -24,6 +25,7 @@ export const Route = createFileRoute('/api/modeling/codegen-model')({
         const workspaceId = url.searchParams.get('workspaceId')?.trim();
         const versionId = url.searchParams.get('versionId')?.trim();
         const locale = url.searchParams.get('locale') ?? url.searchParams.get('language');
+        const separateTranslations = url.searchParams.get('translationBundle') === 'true';
         if (versionId && !workspaceId) {
           return Response.json({
             error: 'workspaceId is required when versionId is provided'
@@ -70,7 +72,7 @@ export const Route = createFileRoute('/api/modeling/codegen-model')({
             diagnosticDetails: error.diagnostics
           }, { status: 400 });
         }
-        if (locale) {
+        if (locale && !separateTranslations) {
           const translations = readCurrentCodegenTranslations({
             codegenModel,
             workspaceId: workspace.id,
@@ -81,7 +83,14 @@ export const Route = createFileRoute('/api/modeling/codegen-model')({
         }
 
         codegenModel = await withCodegenProvenance(codegenModel, dsl, { workspaceId: workspace.id, version });
-        return new Response(JSON.stringify(codegenModel, null, 2), {
+        const exportPayload = separateTranslations ? {
+          model: codegenModel,
+          translationBundle: {
+            sourceHash: codegenModel.metadata!.source.sha256,
+            ...readCodegenTranslationBundle({ codegenModel, workspaceId: workspace.id, sourceHash, locale })
+          }
+        } : codegenModel;
+        return new Response(JSON.stringify(exportPayload, null, 2), {
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
             'Content-Disposition': contentDisposition(codegenModelFilename(locale)),
@@ -100,6 +109,23 @@ export const Route = createFileRoute('/api/modeling/codegen-model')({
     }
   }
 });
+
+const readCodegenTranslationBundle = (input: {
+  codegenModel: CodegenModel;
+  workspaceId: string;
+  sourceHash: string;
+  locale: string | null;
+}) => {
+  const { sourceTexts } = buildModelTranslationCatalog(input.codegenModel);
+  const requested = input.locale ? [input.locale] : listResolvedModelTranslationLocales(input.workspaceId);
+  const translations: Record<string, ModelTranslations> = {};
+  for (const locale of requested) {
+    const resolved = readResolvedModelTranslations({ ...input, locale }, sourceTexts, { persistResolved: false });
+    const localized = normalizeModelTranslations(locale, resolved.translations);
+    if (Object.keys(localized).length > 0) translations[locale] = localized;
+  }
+  return { locales: Object.keys(translations), translations };
+};
 
 const readLatestWorkspace = () => {
   const latest = listModelingWorkspaces()[0];
