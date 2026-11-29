@@ -99,6 +99,20 @@ domain IdentityAccessManagement {
       }
     }
 
+    slice MaintainOwnAccount {
+      event UserAccountProfileUpdated {
+        userAccountId: UUID id technical
+        displayName: String?
+        contactEmail: String?
+      }
+
+      event UserAccountPasswordChanged {
+        userAccountId: UUID id technical
+        passwordHash: String technical
+        passwordResetRequired: Boolean technical
+      }
+    }
+
     slice RegisterRole {
       startsLifecycle
       actor IdentityAdministrator
@@ -309,6 +323,8 @@ domain IdentityAccessManagement {
         exportable
         userAccountId: UUID id
         username: String display
+        displayName: String?
+        contactEmail: String?
         providerSubject: String?
         userSource: String? technical
         passwordHash: String? technical
@@ -316,6 +332,8 @@ domain IdentityAccessManagement {
         state: UserAccount.State
         subscribe UserAccountRegistered
         subscribe UserAccountLoginPasswordGenerated
+        subscribe UserAccountProfileUpdated
+        subscribe UserAccountPasswordChanged
         subscribe UserAccountReactivated
         subscribe UserAccountDeactivated
       }
@@ -395,6 +413,7 @@ domain IdentityAccessManagement {
       state Deactivated
       slice RegisterUserAccount
       slice GenerateUserAccountLoginPassword
+      slice MaintainOwnAccount
       slice ReactivateUserAccount
       slice DeactivateUserAccount
       slice AssignRoleToUser

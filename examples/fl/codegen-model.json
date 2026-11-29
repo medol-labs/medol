@@ -2196,6 +2196,11 @@
           "title": "Generate User Account Login Password"
         },
         {
+          "id": "slice-5a21ceb7",
+          "name": "MaintainOwnAccount",
+          "title": "Maintain Own Account"
+        },
+        {
           "id": "slice-7b54b84c",
           "name": "RegisterRole",
           "title": "Register Role"
@@ -4486,6 +4491,11 @@
           "title": "Generate User Account Login Password"
         },
         {
+          "id": "slice-5a21ceb7",
+          "name": "MaintainOwnAccount",
+          "title": "Maintain Own Account"
+        },
+        {
           "id": "slice-2f4abaeb",
           "name": "DeactivateUserAccount",
           "title": "Deactivate User Account"
@@ -4597,6 +4607,32 @@
           "title": "Service Account Api Token Catalogs"
         }
       ]
+    }
+  ],
+  "capabilityImports": [
+    {
+      "name": "IdentityAccessManagement",
+      "alias": "PlatformIam"
+    },
+    {
+      "name": "IdentityAccessManagement",
+      "alias": "ParticipantIam"
+    },
+    {
+      "name": "DictionaryMaintenance",
+      "alias": "PlatformDictionary"
+    },
+    {
+      "name": "FileUpload",
+      "alias": "PlatformFileUpload"
+    },
+    {
+      "name": "DataExchange",
+      "alias": "PlatformDataExchange"
+    },
+    {
+      "name": "SystemNotification",
+      "alias": "PlatformNotification"
     }
   ],
   "transitions": [
@@ -111397,6 +111433,147 @@
       "hotspots": []
     },
     {
+      "id": "slice-5a21ceb7",
+      "index": 194,
+      "name": "MaintainOwnAccount",
+      "title": "Maintain Own Account",
+      "chapter": "IdentityAccessManagement",
+      "context": "IdentityAccessManagement",
+      "tags": [],
+      "concepts": [
+        "UserAccount"
+      ],
+      "commands": [],
+      "events": [
+        {
+          "id": "event-5fbad059",
+          "name": "UserAccountProfileUpdated",
+          "title": "User Account Profile Updated",
+          "type": "EVENT",
+          "modelContext": "IdentityAccessManagement",
+          "slice": "Maintain Own Account",
+          "fields": [
+            {
+              "name": "userAccountId",
+              "type": "UUID",
+              "cardinality": "Single",
+              "optional": false,
+              "idAttribute": true,
+              "generated": false,
+              "technicalAttribute": true,
+              "query": false,
+              "display": false,
+              "uploadFile": false,
+              "file": false,
+              "portOutput": false
+            },
+            {
+              "name": "displayName",
+              "type": "String",
+              "cardinality": "Single",
+              "optional": true,
+              "idAttribute": false,
+              "generated": false,
+              "technicalAttribute": false,
+              "query": false,
+              "display": false,
+              "uploadFile": false,
+              "file": false,
+              "portOutput": false
+            },
+            {
+              "name": "contactEmail",
+              "type": "String",
+              "cardinality": "Single",
+              "optional": true,
+              "idAttribute": false,
+              "generated": false,
+              "technicalAttribute": false,
+              "query": false,
+              "display": false,
+              "uploadFile": false,
+              "file": false,
+              "portOutput": false
+            }
+          ],
+          "dependencies": [
+            {
+              "id": "readmodel-dd0b05e1",
+              "direction": "OUTBOUND",
+              "title": "User Account Catalog",
+              "elementType": "READMODEL"
+            }
+          ]
+        },
+        {
+          "id": "event-2e5ff9ac",
+          "name": "UserAccountPasswordChanged",
+          "title": "User Account Password Changed",
+          "type": "EVENT",
+          "modelContext": "IdentityAccessManagement",
+          "slice": "Maintain Own Account",
+          "fields": [
+            {
+              "name": "userAccountId",
+              "type": "UUID",
+              "cardinality": "Single",
+              "optional": false,
+              "idAttribute": true,
+              "generated": false,
+              "technicalAttribute": true,
+              "query": false,
+              "display": false,
+              "uploadFile": false,
+              "file": false,
+              "portOutput": false
+            },
+            {
+              "name": "passwordHash",
+              "type": "String",
+              "cardinality": "Single",
+              "optional": false,
+              "idAttribute": false,
+              "generated": false,
+              "technicalAttribute": true,
+              "query": false,
+              "display": false,
+              "uploadFile": false,
+              "file": false,
+              "portOutput": false
+            },
+            {
+              "name": "passwordResetRequired",
+              "type": "Boolean",
+              "cardinality": "Single",
+              "optional": false,
+              "idAttribute": false,
+              "generated": false,
+              "technicalAttribute": true,
+              "query": false,
+              "display": false,
+              "uploadFile": false,
+              "file": false,
+              "portOutput": false
+            }
+          ],
+          "dependencies": [
+            {
+              "id": "readmodel-dd0b05e1",
+              "direction": "OUTBOUND",
+              "title": "User Account Catalog",
+              "elementType": "READMODEL"
+            }
+          ]
+        }
+      ],
+      "readmodels": [],
+      "screens": [],
+      "processors": [],
+      "specifications": [],
+      "actors": [],
+      "hotspots": []
+    },
+    {
       "id": "slice-7b54b84c",
       "index": 187,
       "name": "RegisterRole",
@@ -112751,6 +112928,34 @@
               "portOutput": false
             },
             {
+              "name": "displayName",
+              "type": "String",
+              "cardinality": "Single",
+              "optional": true,
+              "idAttribute": false,
+              "generated": false,
+              "technicalAttribute": false,
+              "query": false,
+              "display": false,
+              "uploadFile": false,
+              "file": false,
+              "portOutput": false
+            },
+            {
+              "name": "contactEmail",
+              "type": "String",
+              "cardinality": "Single",
+              "optional": true,
+              "idAttribute": false,
+              "generated": false,
+              "technicalAttribute": false,
+              "query": false,
+              "display": false,
+              "uploadFile": false,
+              "file": false,
+              "portOutput": false
+            },
+            {
               "name": "providerSubject",
               "type": "String",
               "cardinality": "Single",
@@ -112824,6 +113029,18 @@
               "id": "event-7cda3d01",
               "direction": "INBOUND",
               "title": "User Account Deactivated",
+              "elementType": "EVENT"
+            },
+            {
+              "id": "event-5fbad059",
+              "direction": "INBOUND",
+              "title": "User Account Profile Updated",
+              "elementType": "EVENT"
+            },
+            {
+              "id": "event-2e5ff9ac",
+              "direction": "INBOUND",
+              "title": "User Account Password Changed",
               "elementType": "EVENT"
             }
           ],

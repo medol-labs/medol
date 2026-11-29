@@ -18,6 +18,7 @@ export interface CodegenModel {
   reporting?: { context: string };
   businessCalendar?: { context: string };
   systemConfiguration?: { context: string };
+  capabilityImports: NonNullable<EmModel['capabilityImports']>;
   documentGeneration?: { context: string };
   numbering?: { context: string };
   metadata?: CodegenMetadata;
@@ -647,6 +648,7 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
         };
       })
     }))),
+    capabilityImports: (model.capabilityImports ?? []).map((entry) => ({...entry})),
     ...(model.capabilityImports?.some(i => i.name === 'OrganizationManagement') ? {organizationManagement: {context: 'OrganizationManagement'}} : {}),
     ...(model.capabilityImports?.some(i => i.name === 'SystemConfiguration') ? {systemConfiguration: {context: 'SystemConfiguration'}} : {}),
     ...(model.capabilityImports?.some(i => i.name === 'BusinessCalendar') ? {businessCalendar: {context: 'BusinessCalendar'}} : {}),
