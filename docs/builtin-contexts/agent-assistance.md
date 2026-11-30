@@ -1,6 +1,33 @@
 # Agent 辅助能力
 
-此模块通过现有 `extend/provider` 声明助手和业务工具范围，由生成器接入生成应用的 TanStack AI 1.x 服务、聊天面板和表单工具。MEDOL 自身的建模助手依赖不变。
+此模块支持按职责声明助手。它作用于生成的业务系统，不改变 MEDOL 编辑器自身的建模助手。
+
+```medol
+import agent-assistance as Agents deploy Support
+extend Agents {
+  provider assistant { name BusinessModelAssistant }
+  provider modelKnowledge from Sales {}
+  provider assistant { name SalesOperationsAssistant }
+  provider agentCommand from Sales.CreateOrder { confirmation required }
+}
+```
+
+显式选用的业务模型助手根据已部署模型中开放的 context 解释设计，并引用 Context.Slice；
+不会查询线上记录。知识范围是项目级范围，只开放可以向该助手所有用户展示的上下文。
+其他无 mode 的助手名声明项目助手。项目级 agentQuery/agentCommand 是候选资源，不是授权。
+生成、部署后，管理后端同步声明到 AssistantCatalog，新增助手默认停用。
+管理员通过 EnableAssistant、DisableAssistant、GrantAssistantCapability、RevokeAssistantCapability
+维护配置。AssistantCapabilityCatalog 列出候选资源及查询可分析的字段。
+授权键例如 `command:Sales.CreateOrder`。查询授权必须指定 analysisFields；重新授权替换字段集合。
+查询工具仅返回获准的顶层标量字段，不展开嵌套对象，每次修改检查 revision。
+助手服务通过 `AGENT_MANAGEMENT_BASE_URL` 读取生效配置（默认与 `AGENT_AUTH_BASE_URL` 相同）。
+业务模型助手不支持业务工具授权。自定义助手只可获得显式接入且前端有绑定的资源。
+
+完整可导出的示例见 [agent-assistants.medol](../../examples/agent-assistants.medol)。
+
+## 旧模式声明
+
+以下是兼容路径，适用于已有显式 mode 的助手。新项目不需要用 mode 对助手分类。
 
 ```medol
 import agent-assistance as Agents deploy Support

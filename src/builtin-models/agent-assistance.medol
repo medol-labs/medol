@@ -1,5 +1,120 @@
 domain AgentAssistance {
   context AgentAssistance {
-    note "Assistant capability boundaries are explicitly declared with extend providers. Import alone exposes no commands or queries. Business authorization remains authoritative."
+    note "Only declared assistant definitions are synchronized. Runtime grants cannot exceed project capabilities or grant business permissions."
+    slice SynchronizeAssistantDefinition {
+      event AssistantDefinitionSynced {
+        assistantId: UUID id
+        assistantName: String display
+        enabled: Boolean
+        grantedCapabilities: String[]
+        revision: Long
+      }
+    }
+    slice EnableAssistant {
+      actor AssistantAdministrator
+      command EnableAssistant {
+        assistantId: UUID id from AssistantCatalog.assistantId
+        expectedRevision: Long derived from AssistantCatalog.revision by assistantId
+      }
+      event AssistantEnabled {
+        assistantId: UUID id
+        assistantName: String display
+        enabled: Boolean
+        grantedCapabilities: String[]
+        revision: Long
+      }
+    }
+    slice DisableAssistant {
+      actor AssistantAdministrator
+      command DisableAssistant {
+        assistantId: UUID id from AssistantCatalog.assistantId
+        expectedRevision: Long derived from AssistantCatalog.revision by assistantId
+      }
+      event AssistantDisabled {
+        assistantId: UUID id
+        assistantName: String display
+        enabled: Boolean
+        grantedCapabilities: String[]
+        revision: Long
+      }
+    }
+    slice GrantAssistantCapability {
+      actor AssistantAdministrator
+      command GrantAssistantCapability {
+        assistantId: UUID id from AssistantCatalog.assistantId
+        expectedRevision: Long derived from AssistantCatalog.revision by assistantId
+        capability: String from AssistantCapabilityCatalog.capability
+        analysisFields: String[]?
+      }
+      event AssistantCapabilityGranted {
+        assistantId: UUID id
+        assistantName: String display
+        enabled: Boolean
+        grantedCapabilities: String[]
+        revision: Long
+      }
+    }
+    slice RevokeAssistantCapability {
+      actor AssistantAdministrator
+      command RevokeAssistantCapability {
+        assistantId: UUID id from AssistantCatalog.assistantId
+        expectedRevision: Long derived from AssistantCatalog.revision by assistantId
+        capability: String from AssistantCapabilityCatalog.capability
+      }
+      event AssistantCapabilityRevoked {
+        assistantId: UUID id
+        assistantName: String display
+        enabled: Boolean
+        grantedCapabilities: String[]
+        revision: Long
+      }
+    }
+    slice AssistantCatalog {
+      actor AssistantAdministrator
+      readmodel AssistantCatalog[] {
+        assistantId: UUID id from AssistantDefinitionSynced.assistantId, AssistantEnabled.assistantId, AssistantDisabled.assistantId, AssistantCapabilityGranted.assistantId, AssistantCapabilityRevoked.assistantId
+        assistantName: String display from AssistantDefinitionSynced.assistantName, AssistantEnabled.assistantName, AssistantDisabled.assistantName, AssistantCapabilityGranted.assistantName, AssistantCapabilityRevoked.assistantName
+        enabled: Boolean from AssistantDefinitionSynced.enabled, AssistantEnabled.enabled, AssistantDisabled.enabled, AssistantCapabilityGranted.enabled, AssistantCapabilityRevoked.enabled
+        grantedCapabilities: String[] from AssistantDefinitionSynced.grantedCapabilities, AssistantEnabled.grantedCapabilities, AssistantDisabled.grantedCapabilities, AssistantCapabilityGranted.grantedCapabilities, AssistantCapabilityRevoked.grantedCapabilities
+        revision: Long from AssistantDefinitionSynced.revision, AssistantEnabled.revision, AssistantDisabled.revision, AssistantCapabilityGranted.revision, AssistantCapabilityRevoked.revision
+        subscribe AssistantDefinitionSynced
+        subscribe AssistantEnabled
+        subscribe AssistantDisabled
+        subscribe AssistantCapabilityGranted
+        subscribe AssistantCapabilityRevoked
+      }
+    }
+    slice SynchronizeCapabilityDefinition {
+      event AssistantCapabilitySynced {
+        capabilityId: UUID id
+        capability: String display
+        analysisFields: String[]
+        available: Boolean
+        revision: Long
+      }
+    }
+    slice AssistantCapabilityCatalog {
+      actor AssistantAdministrator
+      readmodel AssistantCapabilityCatalog[] {
+        capabilityId: UUID id from AssistantCapabilitySynced.capabilityId
+        capability: String display from AssistantCapabilitySynced.capability
+        analysisFields: String[] from AssistantCapabilitySynced.analysisFields
+        available: Boolean from AssistantCapabilitySynced.available
+        revision: Long from AssistantCapabilitySynced.revision
+        subscribe AssistantCapabilitySynced
+      }
+    }
+    concept AssistantCapability {
+      slice SynchronizeCapabilityDefinition
+      slice AssistantCapabilityCatalog
+    }
+    concept Assistant {
+      slice SynchronizeAssistantDefinition
+      slice EnableAssistant
+      slice DisableAssistant
+      slice GrantAssistantCapability
+      slice RevokeAssistantCapability
+      slice AssistantCatalog
+    }
   }
 }

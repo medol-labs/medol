@@ -1,0 +1,23 @@
+import agent-assistance as Assistants deploy App
+
+context Sales {
+  slice PlaceOrder {
+    actor SalesOperator
+    command PlaceOrder { orderId: UUID id }
+    event OrderPlaced { orderId: UUID id }
+  }
+  slice OrderCatalog {
+    readmodel OrderCatalog[] {
+      orderId: UUID id from OrderPlaced.orderId
+      subscribe OrderPlaced
+    }
+  }
+}
+
+extend Assistants {
+  provider assistant { name BusinessModelAssistant }
+  provider modelKnowledge from Sales {}
+  provider assistant { name SalesOperationsAssistant }
+  provider agentCommand from Sales.PlaceOrder { confirmation required }
+  provider agentQuery from Sales.OrderCatalog {}
+}

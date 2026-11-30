@@ -2,6 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseMedol} from './dslParser';
 import {modelToCodegenModel} from './dslToConfig';
+import {readFileSync} from 'node:fs';
+const example=readFileSync(new URL('../../examples/agent-assistants.medol',import.meta.url),'utf8');
+test('explicit definitions, scoped knowledge and project candidates are distinct',()=>{
+ const parsed=parseMedol(example+'\ncontext Private { slice Secret { command Hide {} } }');
+ assert.deepEqual(parsed.diagnostics,[]);
+ const contract=modelToCodegenModel(parsed).agentAssistance!;
+ assert.deepEqual(contract.assistants.map(a=>[a.name,a.definition,a.bindings.length]),[
+  ['BusinessModelAssistant','business-model',0],['SalesOperationsAssistant','custom',0]
+ ]);
+ assert.deepEqual(contract.candidates,[{kind:'command',context:'Sales',element:'PlaceOrder',confirmation:'required'},{kind:'query',context:'Sales',element:'OrderCatalog',confirmation:'none',fields:['orderId']}]);
+ assert.deepEqual(contract.knowledge.map(k=>k.reference),['Sales.PlaceOrder','Sales.OrderCatalog']);
+ assert.ok(contract.knowledge[0].flow.some(e=>e.includes('OrderPlaced')));
+ for(const invalid of [example.replace('modelKnowledge from Sales','modelKnowledge from Missing'),example.replace('confirmation required','confirmation none')])
+   assert.throws(()=>modelToCodegenModel(parseMedol(invalid)));
+});
 const source=`import agent-assistance as Agent deploy Support
 context Sales { slice Create { command Create { id: UUID id } event Created { id: UUID id } } }
 extend Agent {
