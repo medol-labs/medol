@@ -318,6 +318,10 @@ export const MedolGrammar = (): Grammar => loadedMedolGrammar ?? (loadedMedolGra
           {
             "$type": "Keyword",
             "value": "system"
+          },
+          {
+            "$type": "Keyword",
+            "value": "integration"
           }
         ]
       },
@@ -2066,13 +2070,68 @@ export const MedolGrammar = (): Grammar => loadedMedolGrammar ?? (loadedMedolGra
       "$type": "ParserRule",
       "name": "PortMarker",
       "definition": {
-        "$type": "Assignment",
-        "feature": "port",
-        "operator": "?=",
-        "terminal": {
-          "$type": "Keyword",
-          "value": "port"
-        }
+        "$type": "Group",
+        "elements": [
+          {
+            "$type": "Assignment",
+            "feature": "port",
+            "operator": "?=",
+            "terminal": {
+              "$type": "Keyword",
+              "value": "port"
+            }
+          },
+          {
+            "$type": "Group",
+            "elements": [
+              {
+                "$type": "Keyword",
+                "value": "via"
+              },
+              {
+                "$type": "Assignment",
+                "feature": "integration",
+                "operator": "=",
+                "terminal": {
+                  "$type": "RuleCall",
+                  "rule": {
+                    "$ref": "#/rules@134"
+                  },
+                  "arguments": []
+                }
+              },
+              {
+                "$type": "Assignment",
+                "feature": "operation",
+                "operator": "=",
+                "terminal": {
+                  "$type": "RuleCall",
+                  "rule": {
+                    "$ref": "#/rules@136"
+                  },
+                  "arguments": []
+                }
+              },
+              {
+                "$type": "Keyword",
+                "value": "using"
+              },
+              {
+                "$type": "Assignment",
+                "feature": "input",
+                "operator": "=",
+                "terminal": {
+                  "$type": "RuleCall",
+                  "rule": {
+                    "$ref": "#/rules@91"
+                  },
+                  "arguments": []
+                }
+              }
+            ],
+            "cardinality": "?"
+          }
+        ]
       },
       "entry": false,
       "fragment": false,

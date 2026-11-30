@@ -170,7 +170,9 @@ export type MedolKeywordNames =
     | "uploadFile"
     | "userJourney"
     | "uses"
+    | "using"
     | "value"
+    | "via"
     | "view"
     | "when"
     | "where"
@@ -1333,10 +1335,10 @@ export function isImportModuleName(item: unknown): item is ImportModuleName {
     return typeof item === 'string';
 }
 
-export type ImportModuleNamePart = 'access' | 'data' | 'dictionary' | 'exchange' | 'file' | 'identity' | 'maintenance' | 'management' | 'notification' | 'system' | string;
+export type ImportModuleNamePart = 'access' | 'data' | 'dictionary' | 'exchange' | 'file' | 'identity' | 'integration' | 'maintenance' | 'management' | 'notification' | 'system' | string;
 
 export function isImportModuleNamePart(item: unknown): item is ImportModuleNamePart {
-    return item === 'dictionary' || item === 'data' || item === 'exchange' || item === 'file' || item === 'identity' || item === 'access' || item === 'management' || item === 'maintenance' || item === 'notification' || item === 'system' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
+    return item === 'dictionary' || item === 'data' || item === 'exchange' || item === 'file' || item === 'identity' || item === 'access' || item === 'management' || item === 'maintenance' || item === 'notification' || item === 'system' || item === 'integration' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
 }
 
 export interface Integration extends langium.AstNode {
@@ -1533,11 +1535,17 @@ export function isNumberLiteral(item: unknown): item is NumberLiteral {
 export interface PortMarker extends langium.AstNode {
     readonly $container: Slice;
     readonly $type: 'PortMarker';
+    input?: FieldName;
+    integration?: string;
+    operation?: string;
     port: boolean;
 }
 
 export const PortMarker = {
     $type: 'PortMarker',
+    input: 'input',
+    integration: 'integration',
+    operation: 'operation',
     port: 'port'
 } as const;
 
@@ -3313,6 +3321,15 @@ export class MedolAstReflection extends langium.AbstractAstReflection {
         PortMarker: {
             name: PortMarker.$type,
             properties: {
+                input: {
+                    name: PortMarker.input
+                },
+                integration: {
+                    name: PortMarker.integration
+                },
+                operation: {
+                    name: PortMarker.operation
+                },
                 port: {
                     name: PortMarker.port,
                     defaultValue: false

@@ -869,12 +869,16 @@ const parseSlice = (node: AstSlice, scopeId: string, edges: EmEdge[]): EmSlice =
   const elements = node.elements ?? [];
   const sliceId = `${scopeId}/slice/${sliceName}`;
   const tags = elements.find(isSliceTags)?.tags ?? [];
+  const port = elements.find(isPortMarker);
   const slice: EmSlice = {
     id: sliceId,
     name: sliceName,
     ...withSourceRange(node),
     startsLifecycle: elements.some(isStartsLifecycleMarker),
-    port: elements.some(isPortMarker),
+    port: Boolean(port),
+    ...(port?.integration && port.operation !== undefined && port.input ? {
+      aiPort: { integration: port.integration, operation: port.operation, input: port.input }
+    } : {}),
     resultingState: elements.find(isState)?.name,
     tags: tags.map((tag) => ({
       name: tag.name,

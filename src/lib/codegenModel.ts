@@ -1,5 +1,6 @@
 import { accessPolicyDiagnostics } from './accessPolicies';
 import {resolveAgentAssistance, type AgentAssistanceContract} from './agentAssistance';
+import { aiPortDiagnostics, resolveAiPort, type AiPortBinding } from './aiPort';
 import type { EmCapabilityProvider, EmDictionaryProvider, EmElement, EmField, EmModel, EmSlice } from './model';
 import { allContextSlices } from './dslParser';
 import { humanize } from './name';
@@ -203,6 +204,7 @@ export interface CodegenSlice {
   aggregate?: CodegenAggregateRef;
   tags: CodegenSliceTag[];
   port?: boolean;
+  aiPort?: AiPortBinding;
   concepts: string[];
   commands: CodegenElement[];
   events: CodegenElement[];
@@ -415,6 +417,8 @@ export interface CodegenSpecificationReject {
 }
 
 export const modelToCodegenModel = (model: EmModel): CodegenModel => {
+  const aiDiagnostics = aiPortDiagnostics(model);
+  if (aiDiagnostics.length) throw new Error(aiDiagnostics.join('\n'));
   const accessErrors = accessPolicyDiagnostics(model);
   if (accessErrors.length) throw new Error(accessErrors.join('\n'));
   const agentAssistance = resolveAgentAssistance(model);
@@ -500,7 +504,8 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
           readmodelsByReference,
           capabilityProvidersByReadModel,
           contextItem.concepts.filter((concept) => concept.sliceIds.includes(slice.id)).map((concept) => concept.name),
-          defaultAccessPolicyByContextId.get(contextItem.id) ?? model.defaultAccessPolicy
+          defaultAccessPolicyByContextId.get(contextItem.id) ?? model.defaultAccessPolicy,
+          resolveAiPort(slice, model)
         ));
       }
     }
@@ -515,7 +520,8 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
         readmodelsByReference,
         capabilityProvidersByReadModel,
           contextItem.concepts.filter((concept) => concept.sliceIds.includes(slice.id)).map((concept) => concept.name),
-          defaultAccessPolicyByContextId.get(contextItem.id) ?? model.defaultAccessPolicy
+          defaultAccessPolicyByContextId.get(contextItem.id) ?? model.defaultAccessPolicy,
+          resolveAiPort(slice, model)
       ));
     }
   }
@@ -948,7 +954,8 @@ const toCodegenSlice = (
   readmodelsByReference: Map<string, EmElement>,
   capabilityProvidersByReadModel: Map<string, CodegenCapabilityProvider[]>,
   concepts: string[] = [],
-  defaultAccessPolicy?: string
+  defaultAccessPolicy?: string,
+  aiPort?: AiPortBinding
 ): CodegenSlice => {
   const commands = slice.elements.filter((element) => element.kind === 'command');
   const events = slice.elements.filter((element) => element.kind === 'event');
@@ -974,6 +981,7 @@ const toCodegenSlice = (
     ...(aggregate ? { aggregate } : {}),
     tags: slice.tags,
     ...(slice.port ? { port: true } : {}),
+    ...(aiPort ? { aiPort } : {}),
     concepts,
     commands: commands.map((element, commandIndex) =>
       toCodegenElement(

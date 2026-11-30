@@ -37,6 +37,7 @@ const loadBuiltinMedol = async (fileName: string): Promise<string> => {
   if (fileName === 'system-configuration.medol') return (await import('../builtin-models/system-configuration.medol?raw')).default;
   if (fileName === 'data-access.medol') return (await import('../builtin-models/data-access.medol?raw')).default;
   if (fileName === 'agent-assistance.medol') return (await import('../builtin-models/agent-assistance.medol?raw')).default;
+  if (fileName === 'ai-integration.medol') return (await import('../builtin-models/ai-integration.medol?raw')).default;
   if (fileName === 'reporting.medol') return (await import('../builtin-models/reporting.medol?raw')).default;
   if (fileName === 'business-calendar.medol') return (await import('../builtin-models/business-calendar.medol?raw')).default;
   if (fileName === 'document-generation.medol') return (await import('../builtin-models/document-generation.medol?raw')).default;
@@ -70,6 +71,7 @@ export const builtinMedolModels = new Map<string, string>([
   ['system-configuration', await loadBuiltinMedol('system-configuration.medol')],
   ['data-access', await loadBuiltinMedol('data-access.medol')],
   ['agent-assistance', await loadBuiltinMedol('agent-assistance.medol')],
+  ['ai-integration', await loadBuiltinMedol('ai-integration.medol')],
   ['reporting', await loadBuiltinMedol('reporting.medol')],
   ['business-calendar', await loadBuiltinMedol('business-calendar.medol')],
   ['document-generation', await loadBuiltinMedol('document-generation.medol')],

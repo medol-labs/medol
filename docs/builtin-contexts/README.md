@@ -31,6 +31,8 @@ MEDOL 将内置模块的导入统一导出到 `codegen-model.json` 的 `capabili
 
 [Agent 辅助能力](agent-assistance.md) 提供助手范围建模，并接入生成应用的聊天服务、业务查询、表单操作与私有会话。默认关闭，按模型显式启用。
 
+[业务 AI 集成](ai-integration.md) 将业务 port 显式绑定到具名 AI 操作，不经过聊天会话。
+
 ## 从哪里开始
 
 1. 在系统的 `.medol/source.medol` 中导入所需能力，业务上下文指定 backend deployment；`data-access` 是应用级开关，无需单独部署。

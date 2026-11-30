@@ -191,6 +191,7 @@ export interface EmSlice {
   sourceRange?: MedolSourceRange;
   startsLifecycle?: boolean;
   port?: boolean;
+  aiPort?: { integration: string; operation: string; input: string };
   resultingState?: string;
   reactions?: Array<{ event: string; targetIds: string[] }>;
   tags: EmSliceTag[];

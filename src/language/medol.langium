@@ -25,6 +25,7 @@ ImportModuleNamePart returns string:
     | 'maintenance'
     | 'notification'
     | 'system'
+    | 'integration'
 ;
 
 Domain:
@@ -222,7 +223,7 @@ StartsLifecycleMarker:
 ;
 
 PortMarker:
-    port?='port'
+    port?='port' ('via' integration=ID operation=STRING 'using' input=FieldName)?
 ;
 
 UiRef:

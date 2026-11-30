@@ -1,0 +1,5 @@
+domain AiIntegration {
+  context AiIntegration {
+    note "Shared execution protocol for explicitly bound AI ports. Business state and decisions remain in the calling context."
+  }
+}
