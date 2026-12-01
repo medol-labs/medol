@@ -112,3 +112,57 @@ test('rolls back both stores when inserting a document fails', () => {
   assert.equal(workspaces.listModelingWorkspaces().length, before);
   assert.deepEqual(documentDatabase.prepare('SELECT count(*) AS n FROM modeling_documents').get(), beforeDocs);
 });
+
+test('preserves approved journeys and independently versioned parameter sets when copying a workspace', async () => {
+  const journeys = await import('./journeyAcceptanceRepository');
+  const workspace = workspaces.createModelingWorkspace({
+    name: 'Order journeys',
+    dsl: `context Orders {
+      slice PlaceOrder {
+        command PlaceOrder { orderId: UUID }
+        event OrderPlaced { orderId: UUID }
+      }
+      slice TrackOrders {
+        projection OrderCatalog { orderId: UUID id subscribe OrderPlaced }
+      }
+    }`
+  });
+  const versionId = workspace.headVersionId!;
+  const { catalog } = journeys.journeyCatalogForVersion(workspace.id, versionId);
+  const payload = {
+    id: 'order-visibility', versionId, revision: 0, preparation: { schemaVersion: 1, flows: [] },
+    body: {
+      title: 'Placed orders are visible', intent: 'A placed order appears once.',
+      parameters: { orderId: { type: 'UUID' } },
+      given: [],
+      when: [{ id: 'place', kind: 'command', elementId: catalog.commands[0].id,
+        inputs: { orderId: { parameter: 'orderId' } } }],
+      then: [{ id: 'lookup', kind: 'observe', elementId: catalog.observations[0].id,
+        match: [{ field: 'orderId', value: { parameter: 'orderId' } }], count: { literal: 1 } }]
+    }
+  };
+  const draft = journeys.saveJourneyDraft(workspace.id, payload);
+  assert.throws(() => journeys.reviewJourney(workspace.id, draft.id, draft.revision, 'Sam'), /Submit/);
+  const sent = journeys.reviewJourney(workspace.id, draft.id, draft.revision);
+  assert.ok('revision' in sent);
+  const approved = journeys.reviewJourney(workspace.id, draft.id, sent.revision, 'Sam');
+  assert.ok('item' in approved);
+  assert.throws(() => journeys.saveJourneyDraft(workspace.id, payload), /another session/);
+  const set = { id: 'smoke', caseId: draft.id, caseVersion: 1, values: { orderId: '00000000-0000-0000-0000-000000000001' } };
+  journeys.saveJourneyParameterSet(workspace.id, set);
+  journeys.saveJourneyParameterSet(workspace.id, { ...set, values: { orderId: '00000000-0000-0000-0000-000000000002' } });
+  journeys.saveJourneyDraft(workspace.id, {
+    ...payload, revision: sent.revision + 1, body: { ...payload.body, title: 'New draft' }
+  });
+  const archive = exportWorkspaceArchive(workspace.id)!;
+  const imported = importWorkspaceArchive(archive);
+  const bundle = journeys.exportJourneyCases(imported.id, imported.headVersionId!, [draft.id + '@1'], [draft.id + '@1/smoke@1']);
+  assert.equal(bundle.cases[0].title, payload.body.title);
+  assert.equal(bundle.cases[0].approval.reviewer, 'Sam');
+  assert.notEqual(bundle.cases[0].approval.fingerprint, approved.item.approval.fingerprint);
+  assert.deepEqual(bundle.parameterSets[0].values, set.values);
+  assert.equal(journeys.listJourneyRecords(imported.id).drafts[0].body.title, 'New draft');
+  const tampered = structuredClone(archive);
+  tampered.journeys!.history[0].item.title = 'Edited approval';
+  assert.throws(() => importWorkspaceArchive(tampered), /fingerprint/);
+});

@@ -69,6 +69,8 @@ export function WorkspaceHeader({
               onLoadVersion={onLoadVersion}
               onRestoreVersion={onRestoreVersion}
             />
+            {activeWorkspaceId && <a className="direction-toggle"
+              href={`/journey-acceptance?${new URLSearchParams({ workspaceId: activeWorkspaceId })}`}>Journey Acceptance</a>}
             <WorkspaceTransfer
               workspaceId={activeWorkspaceId}
               disabled={persistenceStatus === 'loading'}

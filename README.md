@@ -8,7 +8,7 @@ follow [Version And Release Traceability](docs/versioning.md).
 The workspace header provides **Export workspace** and **Import workspace** icon actions.
 Export downloads a versioned `.medol-workspace.json` package containing the current editor
 model source, saved model versions/releases, saved documents, generated Markdown baselines,
-document revisions/source associations, and workspace translations. Save document edits before
+document revisions/source associations, workspace translations, and saved journey drafts, approvals, and parameter sets. Save document edits before
 exporting. Chat history, temporary agent execution state, local preferences, and credentials
 are not included. Referenced external files are not embedded; make them available separately.
 
@@ -154,6 +154,27 @@ history is not displayed as a declared current-state precondition. Multi-event
 state effects remain unknown unless the model establishes their association.
 See [Business Modeling Semantics](docs/modeling-semantics.md) for composition
 rules, review meanings, and current expression boundaries.
+
+## Journey Acceptance
+
+Open **Journey Acceptance** from the workspace header and select a saved model version.
+Define parameters and select Given steps, When commands, and Then assertions from that
+snapshot. Values can come from typed literals, parameters, previous steps, or the current
+member of a collection. Read model checks support lookup fields, counts, field assertions,
+and a bounded wait. For Given preparation, import the project's preparation catalog.
+MEDOL keeps the flow IDs and typed inputs and outputs. Adapter code and environment
+configuration stay in the Simulation project.
+
+Save the draft, validate and submit it, then approve the submitted revision with a
+reviewer name. The name is recorded as entered in MEDOL. It does not grant permission
+to run a case. Editing the draft leaves approved versions intact. Parameter set
+versions can be added to an approved case without changing the case approval.
+
+Under **Approved versions & export**, select the same saved model version and check
+the case and parameter set versions to deliver. Download `journey-cases.json` and,
+when the consuming project needs it, the matching `codegen-model.json`. The application
+project pairs the exports using their model source SHA-256 and compiles the selected
+cases against its own interface contracts.
 
 ## Project Structure
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { database } from './database';
 import { documentDatabase } from './documentDatabase';
+import { journeyArchiveSchema, listJourneyRecords, restoreJourneyArchive, validateJourneyArchive } from './journeyAcceptanceRepository';
 import { readModelingWorkspace } from './modelingWorkspaceRepository';
 import './modelingDocumentRepository';
 import './modelTranslationRepository';
@@ -46,6 +47,7 @@ const schema = z.object({
     workspace_release_label: nullable, created_at: text, revision_no: positive,
     origin: z.enum(['generated', 'manual', 'legacy']), markdown: text
   }).strict()),
+  journeys: journeyArchiveSchema.optional(),
   translations: z.array(z.object({
     workspace_id: id, source_hash: text, locale: text, source_text: text,
     translated_text: text, provider: nullable, model: nullable, created_at: text, updated_at: text
@@ -77,6 +79,8 @@ export function validateWorkspaceArchive(input: unknown): WorkspaceArchive {
     || archive.documentVersions.some((v) => !documentIds.has(v.document_id) || !validVersion(v.workspace_version_id))) {
     throw new Error('Workspace archive contains duplicate or invalid references.');
   }
+  if (archive.journeys) validateJourneyArchive(archive.journeys, archive.workspace.id,
+    new Map(archive.versions.map(version => [version.id, version.dsl])));
   return archive;
 }
 
@@ -101,6 +105,7 @@ export function exportWorkspaceArchive(workspaceId: string, draft?: string): Wor
       workspace.dsl = draft;
       workspace.head_version_id = null;
     }
+    const journeys = listJourneyRecords(workspaceId);
     return validateWorkspaceArchive({
       format: 'medol-workspace', formatVersion: 1, exportedAt: new Date().toISOString(), workspace,
       versions: rows('modeling_workspace_versions'),
@@ -115,7 +120,8 @@ export function exportWorkspaceArchive(workspaceId: string, draft?: string): Wor
         JOIN archive_documents.modeling_documents d ON d.id = v.document_id
         WHERE d.workspace_id = ? ORDER BY v.rowid
       `).all(workspaceId).map((row) => ({ ...(row as Record<string, unknown>), workspace_id: workspaceId })),
-      translations: rows('model_translations')
+      translations: rows('model_translations'),
+      ...(journeys.drafts.length ? { journeys } : {})
     });
   });
 }
@@ -146,6 +152,7 @@ export function importWorkspaceArchive(input: unknown) {
       workspace_id: workspaceId, workspace_version_id: versionId(row.workspace_version_id)
     });
     for (const row of archive.translations) insert('model_translations', { ...row, workspace_id: workspaceId });
+    if (archive.journeys) restoreJourneyArchive(archive.journeys, workspaceId, versionIds);
   });
   return readModelingWorkspace(workspaceId)!;
 }

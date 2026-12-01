@@ -10,11 +10,13 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as PreviewRouteImport } from './routes/preview'
+import { Route as JourneyAcceptanceRouteImport } from './routes/journey-acceptance'
 import { Route as EditorRouteImport } from './routes/editor'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiModelingWorkspacesRouteImport } from './routes/api/modeling/workspaces'
 import { Route as ApiModelingWorkspaceArchiveRouteImport } from './routes/api/modeling/workspace-archive'
 import { Route as ApiModelingTranslationsRouteImport } from './routes/api/modeling/translations'
+import { Route as ApiModelingJourneysRouteImport } from './routes/api/modeling/journeys'
 import { Route as ApiModelingDocumentsRouteImport } from './routes/api/modeling/documents'
 import { Route as ApiModelingDocumentRecordsRouteImport } from './routes/api/modeling/document-records'
 import { Route as ApiModelingDocumentExportRouteImport } from './routes/api/modeling/document-export'
@@ -30,6 +32,11 @@ import { Route as ApiModelingWorkspacesWorkspaceIdVersionsVersionIdRouteImport }
 const PreviewRoute = PreviewRouteImport.update({
   id: '/preview',
   path: '/preview',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JourneyAcceptanceRoute = JourneyAcceptanceRouteImport.update({
+  id: '/journey-acceptance',
+  path: '/journey-acceptance',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EditorRoute = EditorRouteImport.update({
@@ -56,6 +63,11 @@ const ApiModelingWorkspaceArchiveRoute =
 const ApiModelingTranslationsRoute = ApiModelingTranslationsRouteImport.update({
   id: '/api/modeling/translations',
   path: '/api/modeling/translations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiModelingJourneysRoute = ApiModelingJourneysRouteImport.update({
+  id: '/api/modeling/journeys',
+  path: '/api/modeling/journeys',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiModelingDocumentsRoute = ApiModelingDocumentsRouteImport.update({
@@ -123,6 +135,7 @@ const ApiModelingWorkspacesWorkspaceIdVersionsVersionIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/editor': typeof EditorRoute
+  '/journey-acceptance': typeof JourneyAcceptanceRoute
   '/preview': typeof PreviewRoute
   '/api/agent/chat': typeof ApiAgentChatRoute
   '/api/agent/history': typeof ApiAgentHistoryRoute
@@ -131,6 +144,7 @@ export interface FileRoutesByFullPath {
   '/api/modeling/document-export': typeof ApiModelingDocumentExportRoute
   '/api/modeling/document-records': typeof ApiModelingDocumentRecordsRouteWithChildren
   '/api/modeling/documents': typeof ApiModelingDocumentsRoute
+  '/api/modeling/journeys': typeof ApiModelingJourneysRoute
   '/api/modeling/translations': typeof ApiModelingTranslationsRoute
   '/api/modeling/workspace-archive': typeof ApiModelingWorkspaceArchiveRoute
   '/api/modeling/workspaces': typeof ApiModelingWorkspacesRouteWithChildren
@@ -142,6 +156,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/editor': typeof EditorRoute
+  '/journey-acceptance': typeof JourneyAcceptanceRoute
   '/preview': typeof PreviewRoute
   '/api/agent/chat': typeof ApiAgentChatRoute
   '/api/agent/history': typeof ApiAgentHistoryRoute
@@ -150,6 +165,7 @@ export interface FileRoutesByTo {
   '/api/modeling/document-export': typeof ApiModelingDocumentExportRoute
   '/api/modeling/document-records': typeof ApiModelingDocumentRecordsRouteWithChildren
   '/api/modeling/documents': typeof ApiModelingDocumentsRoute
+  '/api/modeling/journeys': typeof ApiModelingJourneysRoute
   '/api/modeling/translations': typeof ApiModelingTranslationsRoute
   '/api/modeling/workspace-archive': typeof ApiModelingWorkspaceArchiveRoute
   '/api/modeling/workspaces': typeof ApiModelingWorkspacesRouteWithChildren
@@ -162,6 +178,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/editor': typeof EditorRoute
+  '/journey-acceptance': typeof JourneyAcceptanceRoute
   '/preview': typeof PreviewRoute
   '/api/agent/chat': typeof ApiAgentChatRoute
   '/api/agent/history': typeof ApiAgentHistoryRoute
@@ -170,6 +187,7 @@ export interface FileRoutesById {
   '/api/modeling/document-export': typeof ApiModelingDocumentExportRoute
   '/api/modeling/document-records': typeof ApiModelingDocumentRecordsRouteWithChildren
   '/api/modeling/documents': typeof ApiModelingDocumentsRoute
+  '/api/modeling/journeys': typeof ApiModelingJourneysRoute
   '/api/modeling/translations': typeof ApiModelingTranslationsRoute
   '/api/modeling/workspace-archive': typeof ApiModelingWorkspaceArchiveRoute
   '/api/modeling/workspaces': typeof ApiModelingWorkspacesRouteWithChildren
@@ -183,6 +201,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/editor'
+    | '/journey-acceptance'
     | '/preview'
     | '/api/agent/chat'
     | '/api/agent/history'
@@ -191,6 +210,7 @@ export interface FileRouteTypes {
     | '/api/modeling/document-export'
     | '/api/modeling/document-records'
     | '/api/modeling/documents'
+    | '/api/modeling/journeys'
     | '/api/modeling/translations'
     | '/api/modeling/workspace-archive'
     | '/api/modeling/workspaces'
@@ -202,6 +222,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/editor'
+    | '/journey-acceptance'
     | '/preview'
     | '/api/agent/chat'
     | '/api/agent/history'
@@ -210,6 +231,7 @@ export interface FileRouteTypes {
     | '/api/modeling/document-export'
     | '/api/modeling/document-records'
     | '/api/modeling/documents'
+    | '/api/modeling/journeys'
     | '/api/modeling/translations'
     | '/api/modeling/workspace-archive'
     | '/api/modeling/workspaces'
@@ -221,6 +243,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/editor'
+    | '/journey-acceptance'
     | '/preview'
     | '/api/agent/chat'
     | '/api/agent/history'
@@ -229,6 +252,7 @@ export interface FileRouteTypes {
     | '/api/modeling/document-export'
     | '/api/modeling/document-records'
     | '/api/modeling/documents'
+    | '/api/modeling/journeys'
     | '/api/modeling/translations'
     | '/api/modeling/workspace-archive'
     | '/api/modeling/workspaces'
@@ -241,6 +265,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   EditorRoute: typeof EditorRoute
+  JourneyAcceptanceRoute: typeof JourneyAcceptanceRoute
   PreviewRoute: typeof PreviewRoute
   ApiAgentChatRoute: typeof ApiAgentChatRoute
   ApiAgentHistoryRoute: typeof ApiAgentHistoryRoute
@@ -249,6 +274,7 @@ export interface RootRouteChildren {
   ApiModelingDocumentExportRoute: typeof ApiModelingDocumentExportRoute
   ApiModelingDocumentRecordsRoute: typeof ApiModelingDocumentRecordsRouteWithChildren
   ApiModelingDocumentsRoute: typeof ApiModelingDocumentsRoute
+  ApiModelingJourneysRoute: typeof ApiModelingJourneysRoute
   ApiModelingTranslationsRoute: typeof ApiModelingTranslationsRoute
   ApiModelingWorkspaceArchiveRoute: typeof ApiModelingWorkspaceArchiveRoute
   ApiModelingWorkspacesRoute: typeof ApiModelingWorkspacesRouteWithChildren
@@ -261,6 +287,13 @@ declare module '@tanstack/react-router' {
       path: '/preview'
       fullPath: '/preview'
       preLoaderRoute: typeof PreviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/journey-acceptance': {
+      id: '/journey-acceptance'
+      path: '/journey-acceptance'
+      fullPath: '/journey-acceptance'
+      preLoaderRoute: typeof JourneyAcceptanceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/editor': {
@@ -296,6 +329,13 @@ declare module '@tanstack/react-router' {
       path: '/api/modeling/translations'
       fullPath: '/api/modeling/translations'
       preLoaderRoute: typeof ApiModelingTranslationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/modeling/journeys': {
+      id: '/api/modeling/journeys'
+      path: '/api/modeling/journeys'
+      fullPath: '/api/modeling/journeys'
+      preLoaderRoute: typeof ApiModelingJourneysRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/modeling/documents': {
@@ -440,6 +480,7 @@ const ApiModelingWorkspacesRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   EditorRoute: EditorRoute,
+  JourneyAcceptanceRoute: JourneyAcceptanceRoute,
   PreviewRoute: PreviewRoute,
   ApiAgentChatRoute: ApiAgentChatRoute,
   ApiAgentHistoryRoute: ApiAgentHistoryRoute,
@@ -448,6 +489,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiModelingDocumentExportRoute: ApiModelingDocumentExportRoute,
   ApiModelingDocumentRecordsRoute: ApiModelingDocumentRecordsRouteWithChildren,
   ApiModelingDocumentsRoute: ApiModelingDocumentsRoute,
+  ApiModelingJourneysRoute: ApiModelingJourneysRoute,
   ApiModelingTranslationsRoute: ApiModelingTranslationsRoute,
   ApiModelingWorkspaceArchiveRoute: ApiModelingWorkspaceArchiveRoute,
   ApiModelingWorkspacesRoute: ApiModelingWorkspacesRouteWithChildren,
