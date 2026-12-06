@@ -1,3 +1,6 @@
+import { JourneyCanvas } from './JourneyCanvas';
+import type { EmModel } from '../../lib/model';
+import type { ModelAnalysis } from '../model-analysis/modelAnalysis';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronsDownUp, ChevronsUpDown, Eye, Focus, ListTree, Map, Rows3 } from 'lucide-react';
 import {
@@ -29,6 +32,9 @@ const nodeTypes = {
 };
 
 interface SemanticCanvasProps {
+  model: EmModel;
+  analysis: ModelAnalysis;
+  locate: (id: string) => void;
   domains: Array<{ id: string; name: string }>;
   domainId?: string;
   boardKind?: 'domain' | 'unassigned' | 'builtin';
@@ -60,6 +66,7 @@ export function SemanticCanvas(props: SemanticCanvasProps) {
 }
 
 function SemanticCanvasView({
+  model, analysis, locate,
   domains,
   domainId,
   boardKind = 'domain',
@@ -83,6 +90,11 @@ function SemanticCanvasView({
   onClearSelection,
   onShowFieldsChange
 }: SemanticCanvasProps) {
+  const [view, setView] = useState<string>();
+  const boardContexts = model.contexts.filter(c => contexts.some(item => item.id === c.id));
+  const journeys = (model.userJourneys ?? []).filter(j => j.stages.some(s => boardContexts.some(c => c.name === s.context)));
+  const journey = !localContextOnly && !focusNodeId && view !== 'diagram'
+    ? journeys.find(j => j.id === view) ?? journeys[0] : undefined;
   const [localNodes, setLocalNodes, onNodesChange] = useNodesState(nodes);
   const [localEdges, setLocalEdges, onEdgesChange] = useEdgesState(edges);
   const [showAllRelations, setShowAllRelations] = useState(false);
@@ -103,7 +115,7 @@ function SemanticCanvasView({
       void fitView({ padding: 0.12, duration: 180, maxZoom: 1 });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [fitKey, fitView, focusNodeId]);
+  }, [fitKey, fitView, focusNodeId, journey]);
 
   useEffect(() => {
     if (!focusNodeId) return;
@@ -167,6 +179,11 @@ function SemanticCanvasView({
         <select aria-label="Canvas domain" value={domainId ?? ''} onChange={(event) => onDomainChange(event.target.value)}>
           {domains.map((domain) => <option key={domain.id} value={domain.id}>{domain.name}</option>)}
         </select>
+        {journeys.length > 0 && <select aria-label="Canvas journey" value={journey?.id ?? 'diagram'} onChange={e => {
+          const id = e.target.value;
+          if (id !== 'diagram') { onDomainChange(domainId ?? ''); onLocalContextChange(false); }
+          setView(id);
+        }}><option value="diagram">Domain diagram</option>{journeys.map(j => <option key={j.id} value={j.id}>{j.name}</option>)}</select>}
         <select aria-label="Canvas context" value={contextId ?? ''} onChange={(event) => onContextChange(event.target.value)}>
           <option value="">{localContextOnly ? 'Select context' : boardKind === 'builtin' ? 'All capabilities' : boardKind === 'unassigned' ? 'All contexts' : 'Whole domain'}</option>
           {contexts.map((context) => <option key={context.id} value={context.id}>{context.name}</option>)}
@@ -175,7 +192,7 @@ function SemanticCanvasView({
         <button type="button" aria-label="Collapse all contexts" title="Collapse all contexts" disabled={localContextOnly || !contexts.length} onClick={onCollapseAll}><ChevronsDownUp size={16} /></button>
         <button type="button" aria-label="Expand all contexts" title="Expand all contexts" disabled={localContextOnly || !contexts.length} onClick={onExpandAll}><ChevronsUpDown size={16} /></button>
       </div>
-      <div className="canvas-flow-stage">
+      {journey ? <JourneyCanvas key={journey.id} journey={journey} contexts={boardContexts} analysis={analysis} locate={id => { setView('diagram'); locate(id); }} /> : <div className="canvas-flow-stage">
       {!contexts.length && <div className="canvas-empty" role="status">No contexts</div>}
       <div className="canvas-view-controls" aria-label="Model canvas display">
         <button type="button" onClick={() => void fitView({ padding: 0.12, duration: 250 })} title="Fit model">
@@ -235,7 +252,7 @@ function SemanticCanvasView({
         {showMiniMap && <MiniMap pannable zoomable />}
         <Controls />
       </ReactFlow>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -3362,3 +3362,14 @@ textarea {
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
 }
+
+.journey-canvas { min-height: 0; overflow: auto; padding: 16px; }
+.journey-canvas nav { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
+.journey-canvas nav button { white-space: nowrap; text-align: left; padding: 8px 12px; border: 1px solid #cbd8d0; background: white; border-radius: 5px; }
+.journey-canvas nav button[aria-pressed=true] { background: #e3eee7; border-color: #47765c; }
+.journey-canvas small { display: block; color: #506455; }
+.journey-canvas article { max-width: 60rem; }
+.journey-canvas article button { color: #245e45; border: 0; background: transparent; text-decoration: underline; cursor: pointer; }
+.journey-reference { border-left: 3px solid #a8c5b2; padding: 6px 12px; margin: 12px 0; }
+.journey-related { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 12px 0; }
+.journey-related strong { flex-basis: 100%; }

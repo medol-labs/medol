@@ -765,6 +765,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
             />
           ) : previewMode === 'canvas' ? (
             <SemanticCanvas
+              model={model} analysis={analysis} locate={locateMedolSource}
               domains={canvasBoards}
               domainId={canvasBoard?.id}
               boardKind={canvasBoard?.kind}
