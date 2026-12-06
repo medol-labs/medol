@@ -1661,7 +1661,7 @@ context DatasetGovernance {
   
     specification "Supersede Published Schema With Newer Version" {
       rule """
-        Only schemas in the Published state can be superseded, and the superseding schema must belong to the same domain and have a later system-assigned version according to schema version ordering.
+        Only published schemas can be superseded. The successor must be published in the same domain and have a later version. Supersession records lineage without changing the lifecycle state.
       """
   
       scenario "Supersede Older Version" {
@@ -3010,7 +3010,7 @@ context TrainingOrchestration {
 
     specification "Only Created Training Jobs Can Be Submitted" {
       rule """
-        A training job can be submitted after it is created from a runnable training run configuration. Dataset matching is delegated to each runtime agent using the selected feature schema.
+        A new training job can be submitted only while its selected feature schema is Published. Deprecation blocks new submissions. Jobs already submitted retain their selected feature schema and continue under the existing dataset and access rules.
       """
 
       scenario "Submit Created Training Job" {
@@ -6136,6 +6136,9 @@ context RuntimeAgentOperations {
       featureSchemaVersion: String from version
       schemaStatus: String
       syncedAt: DateTime
+      eligible for DeclareDataset when {
+        AgentFeatureSchemaCatalog.schemaStatus == "Published"
+      }
     }
   }
 
@@ -6827,7 +6830,7 @@ context RuntimeAgentOperations {
 
     specification "Dataset Contract Validation Outcome" {
       rule """
-        Dataset contract validation succeeds only when the reported dataset metadata is compatible with the expected feature schema and label contract.
+        Dataset contract validation succeeds only when the dataset matches the expected feature schema and label contract. CSV checks evaluate required columns, non-null cells, scalar types and declared single-label values. ImageFolder checks require the declared class directories and their canonical sort order, with the same class set in the validation split.
       """
 
       scenario "Dataset Contract Validation Succeeded" {

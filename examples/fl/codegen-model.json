@@ -25383,7 +25383,7 @@
           "sliceName": "Supersede Feature Schema Version",
           "title": "Supersede Older Version",
           "specification": "Supersede Published Schema With Newer Version",
-          "rule": "Only schemas in the Published state can be superseded, and the superseding schema must belong to the same domain and have a later system-assigned version according to schema version ordering.",
+          "rule": "Only published schemas can be superseded. The successor must be published in the same domain and have a later version. Supersession records lineage without changing the lifecycle state.",
           "expressions": [],
           "validates": [],
           "given": [
@@ -38376,7 +38376,7 @@
           "sliceName": "Submit Training Job",
           "title": "Submit Created Training Job",
           "specification": "Only Created Training Jobs Can Be Submitted",
-          "rule": "A training job can be submitted after it is created from a runnable training run configuration. Dataset matching is delegated to each runtime agent using the selected feature schema.",
+          "rule": "A new training job can be submitted only while its selected feature schema is Published. Deprecation blocks new submissions. Jobs already submitted retain their selected feature schema and continue under the existing dataset and access rules.",
           "expressions": [],
           "validates": [],
           "given": [
@@ -38483,7 +38483,7 @@
           "sliceName": "Submit Training Job",
           "title": "Reject Unknown Training Job",
           "specification": "Only Created Training Jobs Can Be Submitted",
-          "rule": "A training job can be submitted after it is created from a runnable training run configuration. Dataset matching is delegated to each runtime agent using the selected feature schema.",
+          "rule": "A new training job can be submitted only while its selected feature schema is Published. Deprecation blocks new submissions. Jobs already submitted retain their selected feature schema and continue under the existing dataset and access rules.",
           "expressions": [],
           "validates": [],
           "given": [],
@@ -72727,7 +72727,23 @@
           "dependencies": [],
           "listElement": true,
           "sync": true,
-          "syncSource": "DatasetGovernance.FeatureSchemaCatalog"
+          "syncSource": "DatasetGovernance.FeatureSchemaCatalog",
+          "eligibility": [
+            {
+              "profile": "DeclareDataset",
+              "operator": "AND",
+              "conditions": [
+                {
+                  "left": "AgentFeatureSchemaCatalog.schemaStatus",
+                  "operator": "==",
+                  "right": "Published"
+                }
+              ]
+            }
+          ],
+          "metadata": {
+            "eligibleFor:DeclareDataset": "AgentFeatureSchemaCatalog.schemaStatus == Published"
+          }
         }
       ],
       "screens": [],
@@ -79762,7 +79778,7 @@
           "sliceName": "Validate Dataset Contract",
           "title": "Dataset Contract Validation Succeeded",
           "specification": "Dataset Contract Validation Outcome",
-          "rule": "Dataset contract validation succeeds only when the reported dataset metadata is compatible with the expected feature schema and label contract.",
+          "rule": "Dataset contract validation succeeds only when the dataset matches the expected feature schema and label contract. CSV checks evaluate required columns, non-null cells, scalar types and declared single-label values. ImageFolder checks require the declared class directories and their canonical sort order, with the same class set in the validation split.",
           "expressions": [],
           "validates": [],
           "given": [],
@@ -79827,7 +79843,7 @@
           "sliceName": "Validate Dataset Contract",
           "title": "Dataset Contract Validation Failed",
           "specification": "Dataset Contract Validation Outcome",
-          "rule": "Dataset contract validation succeeds only when the reported dataset metadata is compatible with the expected feature schema and label contract.",
+          "rule": "Dataset contract validation succeeds only when the dataset matches the expected feature schema and label contract. CSV checks evaluate required columns, non-null cells, scalar types and declared single-label values. ImageFolder checks require the declared class directories and their canonical sort order, with the same class set in the validation split.",
           "expressions": [],
           "validates": [],
           "given": [],
@@ -117033,7 +117049,7 @@
     "schemaVersion": 1,
     "medolVersion": "0.1.0",
     "source": {
-      "sha256": "f7665d78d9079312cba352f8214943563e372636e4d1a0b190d70db06df077d9"
+      "sha256": "e0a51411b1487d81dcaf546ef2437119d56a5e4ab6812a6d58d2c024d5b260ec"
     }
   }
 }
