@@ -1,3 +1,4 @@
+import { ClipboardCheck } from 'lucide-react';
 import { WorkspaceSwitcher } from '../features/workspace/WorkspaceSwitcher';
 import { WorkspaceTransfer } from '../features/workspace/WorkspaceTransfer';
 import { WorkspaceVersionPanel } from '../features/workspace/WorkspaceVersionPanel';
@@ -18,6 +19,7 @@ export interface WorkspaceHeaderProps {
   onImported: (workspace: ModelingWorkspace) => Promise<void>;
   workspaces: ModelingWorkspaceSummary[];
   activeWorkspaceId?: string;
+  showJourneyLink?: boolean;
   activeWorkspace?: ModelingWorkspaceSummary;
   versions: ModelingWorkspaceVersionSummary[];
   persistenceStatus: WorkspacePersistenceStatus;
@@ -34,6 +36,7 @@ export interface WorkspaceHeaderProps {
 export function WorkspaceHeader({
   workspaces,
   activeWorkspaceId,
+  showJourneyLink = true,
   activeWorkspace,
   versions,
   persistenceStatus,
@@ -69,17 +72,27 @@ export function WorkspaceHeader({
               onLoadVersion={onLoadVersion}
               onRestoreVersion={onRestoreVersion}
             />
-            {activeWorkspaceId && <a className="direction-toggle"
-              href={`/journey-acceptance?${new URLSearchParams({ workspaceId: activeWorkspaceId })}`}>Journey Acceptance</a>}
             <WorkspaceTransfer
               workspaceId={activeWorkspaceId}
               disabled={persistenceStatus === 'loading'}
               getDsl={getDsl}
               onImported={onImported}
             />
+            {showJourneyLink && <JourneyAcceptanceLink workspaceId={activeWorkspaceId} />}
           </>
         )}
       />
     </div>
+  );
+}
+
+export function JourneyAcceptanceLink({ workspaceId }: { workspaceId?: string }) {
+  if (!workspaceId) return null;
+  return (
+    <a className="workspace-journey-link" aria-label="Journey Acceptance" title="Journey Acceptance"
+      href={`/journey-acceptance?${new URLSearchParams({ workspaceId })}`}>
+      <ClipboardCheck size={15} aria-hidden="true" />
+      <span aria-hidden="true">Journeys</span>
+    </a>
   );
 }

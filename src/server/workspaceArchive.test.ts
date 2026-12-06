@@ -119,7 +119,7 @@ test('preserves approved journeys and independently versioned parameter sets whe
     name: 'Order journeys',
     dsl: `context Orders {
       slice PlaceOrder {
-        command PlaceOrder { orderId: UUID }
+        command PlaceOrder { orderId: UUID id }
         event OrderPlaced { orderId: UUID }
       }
       slice TrackOrders {
@@ -157,6 +157,7 @@ test('preserves approved journeys and independently versioned parameter sets whe
   const archive = exportWorkspaceArchive(workspace.id)!;
   const imported = importWorkspaceArchive(archive);
   const bundle = journeys.exportJourneyCases(imported.id, imported.headVersionId!, [draft.id + '@1'], [draft.id + '@1/smoke@1']);
+  assert.throws(() => journeys.exportJourneyCases(imported.id, imported.headVersionId!, [draft.id + '@1'], [], true), /approved/);
   assert.equal(bundle.cases[0].title, payload.body.title);
   assert.equal(bundle.cases[0].approval.reviewer, 'Sam');
   assert.notEqual(bundle.cases[0].approval.fingerprint, approved.item.approval.fingerprint);
@@ -165,4 +166,34 @@ test('preserves approved journeys and independently versioned parameter sets whe
   const tampered = structuredClone(archive);
   tampered.journeys!.history[0].item.title = 'Edited approval';
   assert.throws(() => importWorkspaceArchive(tampered), /fingerprint/);
+});
+
+test('a registered preparation catalog transfers even before any journey exists', async () => {
+  const journeys = await import('./journeyAcceptanceRepository');
+  const workspace = workspaces.createModelingWorkspace({ name: 'Preparation library', dsl: 'domain Orders {}' });
+  const flow = { id: 'load-orders', title: 'Prepare test orders', inputs: {}, outputs: {} };
+  journeys.saveJourneyPreparationCatalog(workspace.id, { schemaVersion: 1, flows: [{
+    ...flow, binding: { module: 'local.mjs' }
+  }] });
+  const archive = exportWorkspaceArchive(workspace.id)!;
+  assert.deepEqual(archive.journeys?.preparationCatalog?.flows, [flow]);
+  const restored = importWorkspaceArchive(archive);
+  assert.deepEqual(journeys.listJourneyRecords(restored.id).preparationCatalog?.flows, [flow]);
+});
+
+test('recovers journey export by saving the valid current model as a new snapshot', async () => {
+  const journeys = await import('./journeyAcceptanceRepository');
+  const workspace = workspaces.createModelingWorkspace({ name: 'Legacy snapshot', dsl: 'context Orders {' });
+  const legacyVersion = workspace.headVersionId!;
+  assert.throws(() => journeys.journeyCatalogForVersion(workspace.id, legacyVersion), /cannot be exported/);
+  assert.throws(() => journeys.saveCurrentJourneyModelVersion(workspace.id), /cannot be exported/);
+  assert.equal(workspaces.listModelingWorkspaceVersions(workspace.id).length, 1);
+
+  workspaces.updateModelingWorkspace(workspace.id, { dsl: 'context Orders {}' });
+  const ready = journeys.saveCurrentJourneyModelVersion(workspace.id);
+  assert.equal(ready.versionNo, 2);
+  assert.notEqual(ready.id, legacyVersion);
+  assert.equal(journeys.journeyCatalogForVersion(workspace.id, ready.id).model.versionId, ready.id);
+  assert.equal(journeys.saveCurrentJourneyModelVersion(workspace.id).id, ready.id);
+  assert.equal(workspaces.readModelingWorkspaceVersion(workspace.id, legacyVersion)?.dsl, 'context Orders {');
 });

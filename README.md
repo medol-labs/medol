@@ -158,23 +158,48 @@ rules, review meanings, and current expression boundaries.
 ## Journey Acceptance
 
 Open **Journey Acceptance** from the workspace header and select a saved model version.
-Define parameters and select Given steps, When commands, and Then assertions from that
-snapshot. Values can come from typed literals, parameters, previous steps, or the current
-member of a collection. Read model checks support lookup fields, counts, field assertions,
-and a bounded wait. For Given preparation, import the project's preparation catalog.
-MEDOL keeps the flow IDs and typed inputs and outputs. Adapter code and environment
-configuration stay in the Simulation project.
+New cases open directly in the business action chooser. Edit starting conditions, actions,
+and expected results in place. Use **Details & parameters** to edit the case title,
+model version, intent, or runtime parameters. The guided editor suggests related results
+from the saved model and fills a field only when it has a single compatible source with the same name. Authors
+choose the expected count or field value. The review shows the steps and bindings as
+a read-only summary and highlights changes since the most recent approval.
 
-Save the draft, validate and submit it, then approve the submitted revision with a
-reviewer name. The name is recorded as entered in MEDOL. It does not grant permission
-to run a case. Editing the draft leaves approved versions intact. Parameter set
-versions can be added to an approved case without changing the case approval.
+Register the preparation catalog once per workspace. New cases can pick from registered
+flows, and existing drafts can explicitly reload those definitions. Workspace archives
+include the catalog. MEDOL stores flow IDs and typed inputs and outputs. Adapter code and
+environment configuration stay in the Simulation project. In shared mode, catalog
+registration uses the workspace reviewer permission.
 
-Under **Approved versions & export**, select the same saved model version and check
+Save a draft for later or use **Save and submit** to validate it for review. Approve the
+submitted revision from its review view.
+Validation identifies the step that needs attention. A Then phase requires an
+observation of business state. Preparation inputs and expected record counts must
+satisfy their declared ranges. Editing the draft leaves approved versions intact.
+Parameter set versions can be added to an approved case without changing the case approval.
+
+Local review is recorded as `Local workspace`. In shared installations, set
+`MEDOL_JOURNEY_REVIEW_MODE=proxy` and configure the workspace reviewer allowlist in
+`MEDOL_JOURNEY_REVIEWERS`, a JSON object mapping workspace IDs to authenticated subject IDs.
+The authenticating reverse proxy must strip both incoming review headers and supply
+`X-Medol-Review-Subject` from the authenticated session and
+`X-Medol-Review-Proxy-Secret` from a shared server secret of at least 32 bytes
+(`MEDOL_JOURNEY_PROXY_SECRET`). Keep MEDOL behind that proxy. These settings govern
+approving a saved revision. Deployments still control their own execution permissions.
+Workspace archives retain review history. Exporting a locally approved or imported case
+from a shared workspace requires a fresh review by an authorized reviewer.
+
+Use **Export** on an approved case to preselect that case version. In **Export journey cases**,
+select the saved model version and check
 the case and parameter set versions to deliver. Download `journey-cases.json` and,
 when the consuming project needs it, the matching `codegen-model.json`. The application
 project pairs the exports using their model source SHA-256 and compiles the selected
-cases against its own interface contracts.
+cases against its own interface contracts. The export view shows the selected source
+fingerprint so the consuming project can confirm it. Commands on repeated deployments
+can select a logical participant in the step details. If a historical snapshot fails validation, use
+**Save current model as a new version** once the workspace model passes validation.
+Existing approvals remain associated with their original snapshot. Move the draft to
+the new snapshot and review it again to export the updated case.
 
 ## Project Structure
 

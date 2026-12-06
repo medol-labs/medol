@@ -121,7 +121,7 @@ export function exportWorkspaceArchive(workspaceId: string, draft?: string): Wor
         WHERE d.workspace_id = ? ORDER BY v.rowid
       `).all(workspaceId).map((row) => ({ ...(row as Record<string, unknown>), workspace_id: workspaceId })),
       translations: rows('model_translations'),
-      ...(journeys.drafts.length ? { journeys } : {})
+      ...((journeys.drafts.length || journeys.preparationCatalog) ? { journeys } : {})
     });
   });
 }

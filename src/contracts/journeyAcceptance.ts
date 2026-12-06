@@ -19,7 +19,7 @@ const binding = z.union([
 const inputs = z.record(segment, binding);
 const rowId = { id: journeyId };
 const prepare = z.strictObject({ ...rowId, kind: z.literal('prepare'), flow: journeyId, inputs });
-const command = z.strictObject({ ...rowId, kind: z.literal('command'), elementId: journeyId, inputs });
+const command = z.strictObject({ ...rowId, kind: z.literal('command'), elementId: journeyId, inputs, target: binding.optional() });
 const observe = z.strictObject({
   ...rowId, kind: z.literal('observe'), elementId: journeyId,
   match: z.array(z.strictObject({ field: segment, operator: z.enum(['equals', 'specified']).optional(), value: binding })),
@@ -64,19 +64,23 @@ export type JourneyParameterSet = z.infer<typeof journeyParameterSetInput> & { v
 export type JourneyApproval = { reviewer: string; reviewedAt: string; fingerprint: string };
 export type JourneyModel = { workspaceId: string; versionId: string; sourceSha256: string };
 export type ApprovedJourney = JourneyBody & { id: string; version: number; approval: JourneyApproval };
-export type JourneyHistory = { model: JourneyModel; item: ApprovedJourney; preparation: JourneyDraft['preparation'] };
+export type JourneyReviewSource = 'local' | 'proxy' | 'archive';
+export type JourneyHistory = { model: JourneyModel; item: ApprovedJourney; preparation: JourneyDraft['preparation'];
+  reviewSource?: JourneyReviewSource };
 export type SavedJourneyDraft = JourneyDraft & { submitted: boolean };
 
 export type JourneyValue = {
   type?: string;
   nullable?: boolean;
+  minimum?: number;
+  maximum?: number;
   options?: JourneyScalar[];
   fields?: Record<string, JourneyValue>;
   items?: JourneyValue;
 };
-export type JourneyField = { name: string; value: JourneyValue; required?: boolean; filter?: boolean };
+export type JourneyField = { name: string; value: JourneyValue; required?: boolean; filter?: boolean; key?: boolean };
 export type JourneyOperation = {
-  id: string; label: string; fields: JourneyField[]; output?: JourneyValue;
+  id: string; label: string; fields: JourneyField[]; output?: JourneyValue; relatedObservations?: string[];
 };
 export type JourneyCatalog = { commands: JourneyOperation[]; observations: JourneyOperation[] };
 

@@ -121,6 +121,42 @@ textarea {
   flex: 1 1 auto;
   min-width: 0;
   max-width: calc(100vw - 100px);
+  container: workspace-header / inline-size;
+}
+
+.workspace-journey-link {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 8px;
+  border: 1px solid #bad8cc;
+  border-radius: 6px;
+  background: #ecf7f1;
+  color: #225d4b;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.workspace-journey-link:hover {
+  border-color: #9cc5b4;
+  background: #def0e7;
+}
+
+.workspace-journey-link:focus-visible {
+  outline: 2px solid #28755e;
+  outline-offset: -3px;
+}
+
+@container workspace-header (max-width: 395px) {
+  .workspace-journey-link { padding-inline: 0; }
+  .workspace-journey-link > span { display: none; }
 }
 
 .workspace-transfer {
