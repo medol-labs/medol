@@ -154,6 +154,17 @@ export function JourneyAcceptanceWorkspace({ workspaceId }: { workspaceId: strin
       {draft && <section className="journey-content">
         <fieldset disabled={busy} className="journey-author">
           <div className="journey-grid">
+            {activeCatalog && !draft.revision && !draft.body.when.length && <Field label="Start from modeled command">
+              <select value="" onChange={e => {
+                const op = activeCatalog.commands.find(row => row.id === e.target.value);
+                if (!op) return;
+                changeBody({ ...draft.body, title: draft.body.title || op.label,
+                  when: [{ id: clientJourneyId('command'), kind: 'command', elementId: op.id, inputs: {} }] });
+              }}>
+                <option value="">Choose command…</option>
+                {activeCatalog.commands.map(op => <option key={op.id} value={op.id}>{op.label}</option>)}
+              </select>
+            </Field>}
             <Field label="Case title"><input value={draft.body.title} maxLength={160}
               onChange={e => changeBody({ ...draft.body, title: e.target.value })} /></Field>
             <Field label="Model version"><select value={draft.versionId}

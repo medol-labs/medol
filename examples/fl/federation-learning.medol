@@ -1,3 +1,4 @@
+import data-access
 import identity-access-management as PlatformIam deploy FederationLearningSupport
 import identity-access-management as ParticipantIam deploy FederationLearningRuntimeAgent
 import dictionary-maintenance as PlatformDictionary deploy FederationLearningSupport
@@ -2270,7 +2271,7 @@ context ModelRepository {
 
     specification "Personalized Model Artifact Keeps Target Lineage" {
       rule """
-        A personalized model artifact is registered only after an accepted local update records a personalized result. It shares the common ModelArtifact catalog but carries model scope, storage location, optional platform-managed artifact reference, and personalization target lineage so later execution plans can select the correct personalized base without confusing it with the global aggregated model. Runtime-local personalized artifacts remain owned by the producing runtime; the platform catalog stores a verifiable reference and digest rather than implying that the file bytes were copied into platform storage.
+        ModelRepository catalogs each personalized model result, whether produced by local training or by a participant-specific aggregation. It preserves target lineage, storage ownership, artifact reference and digest. TrainingOrchestration reports results and consumes the catalog for later rounds; it does not own the catalog or require runtime-local bytes to be uploaded.
       """
 
       scenario "Register Personalized Model Artifact" {
@@ -2282,6 +2283,36 @@ context ModelRepository {
     }
   }
 
+  slice PersonalizedModelCatalog {
+    readmodel PersonalizedModelCatalog[] {
+      personalizedModelId: UUID id
+      modelUpdateSubmissionId: UUID?
+      trainingJobId: UUID
+      trainingRunConfigurationId: UUID
+      roundId: UUID
+      roundNumber: Int
+      runtimeId: UUID
+      featureSchemaId: UUID
+      personalizationMode: String? dictionary "PERSONALIZATION_MODE"
+      personalizationScope: String? dictionary "PERSONALIZATION_SCOPE"
+      personalizedArtifactPolicy: String? dictionary "PERSONALIZED_ARTIFACT_POLICY"
+      personalizationMetric: String? dictionary "MODEL_EVALUATION_METRIC"
+      minimumPersonalizationLift: Decimal?
+      personalizationTargetType: String? dictionary "PERSONALIZATION_TARGET_TYPE"
+      personalizationTargetId: UUID?
+      personalizationCohortId: UUID?
+      personalizationProfileId: UUID?
+      personalizedModelArtifactRef: String
+      personalizedModelArtifactDigest: String
+      personalizedModelStorageLocation: String dictionary "PERSONALIZED_MODEL_STORAGE_LOCATION"
+      platformManagedArtifactRef: String?
+      personalizedMetricsArtifactRef: String?
+      personalizedAccuracy: Decimal?
+      personalizationLift: Decimal?
+      subscribe PersonalizedModelResultRecorded
+    }
+  }
+
   concept ModelArtifact {
     state Registered
 
@@ -2290,6 +2321,7 @@ context ModelRepository {
     slice RegisterPersonalizedModelArtifact
     slice DownloadModelArtifact
     slice ModelArtifactCatalog
+    slice PersonalizedModelCatalog
   }
 }
 
@@ -2448,6 +2480,7 @@ context TrainingOrchestration {
       learningRate: Decimal
       optimizer: String dictionary "TRAINING_OPTIMIZER"
       lossFunction: String dictionary "TRAINING_LOSS_FUNCTION"
+      modelInputConfig: Text?
       gradientClippingNorm: Decimal?
       secureAggregationRequired: Boolean
       minimumAccuracy: Decimal
@@ -2522,6 +2555,7 @@ context TrainingOrchestration {
       learningRate: Decimal
       optimizer: String dictionary "TRAINING_OPTIMIZER"
       lossFunction: String dictionary "TRAINING_LOSS_FUNCTION"
+      modelInputConfig: Text?
       gradientClippingNorm: Decimal?
       secureAggregationRequired: Boolean
       minimumAccuracy: Decimal
@@ -2631,6 +2665,7 @@ context TrainingOrchestration {
       learningRate: Decimal
       optimizer: String dictionary "TRAINING_OPTIMIZER"
       lossFunction: String dictionary "TRAINING_LOSS_FUNCTION"
+      modelInputConfig: Text?
       gradientClippingNorm: Decimal?
       secureAggregationRequired: Boolean
       minimumAccuracy: Decimal
@@ -2706,6 +2741,7 @@ context TrainingOrchestration {
       learningRate: Decimal
       optimizer: String dictionary "TRAINING_OPTIMIZER"
       lossFunction: String dictionary "TRAINING_LOSS_FUNCTION"
+      modelInputConfig: Text?
       gradientClippingNorm: Decimal?
       secureAggregationRequired: Boolean
       minimumAccuracy: Decimal
@@ -2847,6 +2883,7 @@ context TrainingOrchestration {
       learningRate: Decimal
       optimizer: String dictionary "TRAINING_OPTIMIZER"
       lossFunction: String dictionary "TRAINING_LOSS_FUNCTION"
+      modelInputConfig: Text?
       gradientClippingNorm: Decimal?
       secureAggregationRequired: Boolean
       minimumAccuracy: Decimal
@@ -3657,6 +3694,7 @@ context TrainingOrchestration {
         from TrainingRunConfiguration.initialModelRegistryRef, TrainingRoundCompleted.aggregatedModelRegistryRef
         rule "Snapshot the model registry reference that owns the base model artifact."
       }
+      modelInputConfig: Text?
       baseModelPlugin: String derived {
         from TrainingRunConfiguration.initialModelPlugin, TrainingRoundCompleted.modelPlugin
         rule "Snapshot the strict runtime-engine model plugin used to execute the selected base model."
@@ -3724,6 +3762,7 @@ context TrainingOrchestration {
       baseModelId: UUID
       baseModelArtifactUri: String
       baseModelRegistryRef: String
+      modelInputConfig: Text?
       baseModelPlugin: String dictionary "MODEL_PLUGIN"
       baseModelFormat: String
       baseModelArtifactDigest: String
@@ -3815,6 +3854,7 @@ context TrainingOrchestration {
       baseModelId: UUID from ParticipantExecutionPlanGenerated.baseModelId
       baseModelArtifactUri: String from ParticipantExecutionPlanGenerated.baseModelArtifactUri
       baseModelRegistryRef: String from ParticipantExecutionPlanGenerated.baseModelRegistryRef
+      modelInputConfig: Text? from ParticipantExecutionPlanGenerated.modelInputConfig
       baseModelPlugin: String from ParticipantExecutionPlanGenerated.baseModelPlugin
       baseModelFormat: String from ParticipantExecutionPlanGenerated.baseModelFormat
       baseModelArtifactDigest: String from ParticipantExecutionPlanGenerated.baseModelArtifactDigest
@@ -3857,6 +3897,7 @@ context TrainingOrchestration {
       baseModelId: UUID
       baseModelArtifactUri: String
       baseModelRegistryRef: String
+      modelInputConfig: Text?
       baseModelPlugin: String dictionary "MODEL_PLUGIN"
       baseModelFormat: String
       baseModelArtifactDigest: String
@@ -4170,7 +4211,7 @@ context TrainingOrchestration {
 
     event PersonalizedModelResultRecorded {
       personalizedModelId: UUID id technical
-      modelUpdateSubmissionId: UUID
+      modelUpdateSubmissionId: UUID?
       trainingJobId: UUID
       trainingRunConfigurationId: UUID
       roundId: UUID
@@ -4216,40 +4257,6 @@ context TrainingOrchestration {
           personalizedModelId = "personalized-model-1"
         }
         then PersonalizedModelResultRecorded
-      }
-    }
-  }
-
-  slice PersonalizedModelCatalog {
-    readmodel PersonalizedModelCatalog[] {
-      personalizedModelId: UUID id
-      modelUpdateSubmissionId: UUID
-      trainingJobId: UUID
-      trainingRunConfigurationId: UUID
-      roundId: UUID
-      roundNumber: Int
-      runtimeId: UUID
-      featureSchemaId: UUID
-      personalizationMode: String? dictionary "PERSONALIZATION_MODE"
-      personalizationScope: String? dictionary "PERSONALIZATION_SCOPE"
-      personalizedArtifactPolicy: String? dictionary "PERSONALIZED_ARTIFACT_POLICY"
-      personalizationMetric: String? dictionary "MODEL_EVALUATION_METRIC"
-      minimumPersonalizationLift: Decimal?
-      personalizationTargetType: String? dictionary "PERSONALIZATION_TARGET_TYPE"
-      personalizationTargetId: UUID?
-      personalizationCohortId: UUID?
-      personalizationProfileId: UUID?
-      personalizedModelArtifactRef: String
-      personalizedModelArtifactDigest: String
-      personalizedModelStorageLocation: String dictionary "PERSONALIZED_MODEL_STORAGE_LOCATION"
-      platformManagedArtifactRef: String?
-      personalizedMetricsArtifactRef: String?
-      personalizedAccuracy: Decimal?
-      personalizationLift: Decimal?
-      state: PersonalizedModelResult.State
-      subscribe PersonalizedModelResultRecorded
-      eligible when {
-        PersonalizedModelResult.state == PersonalizedResultRecorded
       }
     }
   }
@@ -4321,6 +4328,7 @@ context TrainingOrchestration {
 
     specification "Plain Model Updates Are Aggregated After Quorum" {
       rule """
+        When the aggregator produces participant checkpoints, record one PersonalizedModelResultRecorded for each owner together with the successful round aggregation. Use the uploaded artifact identity, reference and digest, PARTICIPANT scope and PLATFORM_MANAGED storage. No single local submission owns an aggregated result. A global-only output has no participant artifacts.
         A round that does not require secure aggregation must aggregate accepted plaintext model updates after every selected runtime has contributed an accepted update. The aggregation input is the cumulative immutable artifact reference snapshot carried by ModelUpdateSubmissionAccepted. Completion produces the same global model metadata required by evaluation and model registration without creating a secure aggregation session. Duplicate submissions from an already accepted runtime must not trigger aggregation again.
       """
 
@@ -4870,7 +4878,6 @@ context TrainingOrchestration {
     state PersonalizedResultRecorded
 
     slice RecordPersonalizedModelResult
-    slice PersonalizedModelCatalog
   }
 
   concept ParticipantExecutionPlan {
@@ -5565,7 +5572,7 @@ context RuntimeGovernance {
 }
 
 context SecureAggregation {
-  note "Secure aggregation owns homomorphic-encryption-based aggregation sessions. The platform owns the private key and publishes only encryption context metadata to runtime agents; raw key material, public key documents, and storage locations stay in SecureAggregationService or KMS adapter configuration."
+  note "The custodian holds one Paillier key pair per trainingJobId until job completion or cancellation. Each round binds its own secure aggregation session and participant policy; only public encryption context metadata is distributed."
 
   risk "Homomorphic encrypted updates protect individual parameters only when aggregation completes with enough participants; single-participant or very small cohorts can still expose local updates after decryption."
   risk "Aggregation can complete with insufficient encrypted updates or with an encryption context that does not match the active round."
@@ -5714,6 +5721,8 @@ context SecureAggregation {
   }
 
   slice PrepareHomomorphicEncryptionContext {
+    // All rounds of a training job reuse its public key. Each round freezes its own
+    // participant policy. Private key material is never part of a command or event.
     actor SecureAggregationService
     reactsTo SecureAggregationParticipantsSelected
     port
@@ -5850,6 +5859,8 @@ context SecureAggregation {
   }
 
   slice CompleteHomomorphicAggregationSession {
+    // Finalize only the sealed participant set. Register the decrypted aggregate,
+    // never an individual update or a ciphertext envelope, as the next global model.
     actor SecureAggregationService
     reactsTo EncryptedModelUpdateReceived
     port
@@ -5903,6 +5914,22 @@ context SecureAggregation {
     }
 
     state Completed
+
+    specification "Finalize authenticated updates or record unrecoverable legacy session" {
+      rule """
+        Finalize verified custody contributions. A specifically operator-confirmed legacy session without recoverable key material must record failure without publishing a model. Transport failures remain retryable.
+      """
+      scenario "Publish sealed model" {
+        given EncryptedModelUpdateReceived
+        when CompleteHomomorphicAggregationSession
+        then SecureAggregationCompleted
+      }
+      scenario "Retire unrecoverable legacy session" {
+        given EncryptedModelUpdateReceived
+        when CompleteHomomorphicAggregationSession
+        then SecureAggregationFailed
+      }
+    }
   }
 
   slice FailSecureAggregationSession {
@@ -5916,7 +5943,7 @@ context SecureAggregation {
 
     event SecureAggregationFailed {
       secureAggregationSessionId: UUID id technical
-      failureReason: String
+      failureReason: String portOutput
     }
 
     state Failed
@@ -7133,6 +7160,7 @@ context RuntimeAgentOperations {
       baseModelId: UUID from ParticipantExecutionPlanDispatched.baseModelId
       baseModelArtifactUri: String from ParticipantExecutionPlanDispatched.baseModelArtifactUri
       baseModelRegistryRef: String from ParticipantExecutionPlanDispatched.baseModelRegistryRef
+      modelInputConfig: Text? from ParticipantExecutionPlanDispatched.modelInputConfig
       baseModelPlugin: String from ParticipantExecutionPlanDispatched.baseModelPlugin
       baseModelFormat: String from ParticipantExecutionPlanDispatched.baseModelFormat
       baseModelArtifactDigest: String from ParticipantExecutionPlanDispatched.baseModelArtifactDigest
@@ -7176,6 +7204,7 @@ context RuntimeAgentOperations {
       baseModelId: UUID
       baseModelArtifactUri: String
       baseModelRegistryRef: String
+      modelInputConfig: Text?
       baseModelPlugin: String dictionary "MODEL_PLUGIN"
       baseModelFormat: String
       baseModelArtifactDigest: String
@@ -7231,6 +7260,7 @@ context RuntimeAgentOperations {
       baseModelId: UUID from ExecutionPlanReceived.baseModelId
       baseModelArtifactUri: String from ExecutionPlanReceived.baseModelArtifactUri
       baseModelRegistryRef: String from ExecutionPlanReceived.baseModelRegistryRef
+      modelInputConfig: Text? from ExecutionPlanReceived.modelInputConfig
       baseModelPlugin: String from ExecutionPlanReceived.baseModelPlugin
       baseModelFormat: String from ExecutionPlanReceived.baseModelFormat
       baseModelArtifactDigest: String from ExecutionPlanReceived.baseModelArtifactDigest
@@ -7274,6 +7304,7 @@ context RuntimeAgentOperations {
       baseModelId: UUID
       baseModelArtifactUri: String
       baseModelRegistryRef: String
+      modelInputConfig: Text?
       baseModelPlugin: String dictionary "MODEL_PLUGIN"
       baseModelFormat: String
       baseModelArtifactDigest: String
@@ -7325,6 +7356,7 @@ context RuntimeAgentOperations {
       baseModelId: UUID
       baseModelArtifactUri: String
       baseModelRegistryRef: String
+      modelInputConfig: Text?
       baseModelPlugin: String dictionary "MODEL_PLUGIN"
       baseModelFormat: String
       baseModelArtifactDigest: String
@@ -7415,6 +7447,7 @@ context RuntimeAgentOperations {
       baseModelId: UUID from ExecutionPlanAccepted.baseModelId
       baseModelArtifactUri: String from ExecutionPlanAccepted.baseModelArtifactUri
       baseModelRegistryRef: String from ExecutionPlanAccepted.baseModelRegistryRef
+      modelInputConfig: Text? from ExecutionPlanAccepted.modelInputConfig
       baseModelPlugin: String from ExecutionPlanAccepted.baseModelPlugin
       baseModelFormat: String from ExecutionPlanAccepted.baseModelFormat
       baseModelArtifactDigest: String from ExecutionPlanAccepted.baseModelArtifactDigest
@@ -7458,6 +7491,7 @@ context RuntimeAgentOperations {
       baseModelId: UUID
       baseModelArtifactUri: String
       baseModelRegistryRef: String
+      modelInputConfig: Text?
       baseModelPlugin: String dictionary "MODEL_PLUGIN"
       baseModelFormat: String
       baseModelArtifactDigest: String
@@ -7537,6 +7571,7 @@ context RuntimeAgentOperations {
       baseModelId: UUID
       baseModelArtifactUri: String
       baseModelRegistryRef: String
+      modelInputConfig: Text?
       baseModelPlugin: String dictionary "MODEL_PLUGIN"
       baseModelFormat: String
       baseModelArtifactDigest: String
