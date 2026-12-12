@@ -357,7 +357,7 @@ context FederationManagement {
 
     readmodel FederationOverview[] {
       federationId: UUID id
-      federationName: String display
+      federationName: String display from FederationCreated.federationName
       state: Federation.State
       minimumParticipantCount: Int
       activeMemberCount: Int
@@ -444,8 +444,8 @@ context FederationManagement {
     readmodel FederationMembershipDirectory[] {
       federationId: UUID id
       organizationId: UUID id
-      federationName: String?
-      organizationName: String?
+      federationName: String? from ParticipantInvited.federationName, FederationCreated.federationName
+      organizationName: String? from ParticipantInvited.organizationName, OrganizationRegistered.organizationName, OrganizationActivated.organizationName
       membershipStatus: String
       invitationNote: String?
       approvalNote: String?
