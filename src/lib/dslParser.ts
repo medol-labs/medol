@@ -1184,6 +1184,18 @@ const parseFieldMapping = (field: AstField): EmFieldMapping | undefined => {
   const lookup = parseDerivedLookup(field);
 
   if (field.mapping) {
+    const d = field.mapping;
+    if (isFieldDerivation(d) && (d.previous || d.constant || d.clear)) {
+      return {
+        kind: 'derived',
+        sources: d.previous ? [formatFieldSource(d.previous)] : [],
+        calculation: d.clear ? { kind: 'clear' } : d.constant
+          ? { kind: 'constant', value: d.constant.value }
+          : { kind: 'increment', by: d.increment! },
+        ...(rule ? { rule } : {}),
+        ...(lookup ? { lookup } : {})
+      };
+    }
     const mappingSources = (field.mapping.sources ?? []).map(formatFieldSource);
     return {
       kind: isFieldDerivation(field.mapping) ? 'derived' : 'from',

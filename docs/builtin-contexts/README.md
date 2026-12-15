@@ -24,6 +24,9 @@ MEDOL 将内置模块的导入统一导出到 `codegen-model.json` 的 `capabili
 | `document-generation` | `DocumentGeneration` | [模板与文档生成](document-generation.md) |
 | `archiving` | `Archiving` | [数据归档](archiving.md) |
 | `scheduling` | `Scheduling` | [业务调度](scheduling.md) |
+| `ai-integration` | `AiIntegration` | [业务 AI 集成](ai-integration.md) |
+| `model-integration` | `ModelIntegration` | [模型服务目录与接入（Axon5、Refine）](model-integration.md) |
+| `model-inference` | `ModelInference` | [模型推理（建模与 Axon5 运行时）](model-inference.md) |
 
 ## 待完善清单
 

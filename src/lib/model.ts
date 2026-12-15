@@ -22,7 +22,13 @@ export interface EmField {
   mapping?: EmFieldMapping;
 }
 
+export type EventCalculation =
+  | { kind: 'constant'; value: number }
+  | { kind: 'clear' }
+  | { kind: 'increment'; by: number };
+
 export interface EmFieldMapping {
+  calculation?: EventCalculation;
   kind: 'from' | 'derived';
   sources: string[];
   rule?: string;

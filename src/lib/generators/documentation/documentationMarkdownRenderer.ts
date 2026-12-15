@@ -3761,6 +3761,12 @@ const appendFieldTable = (
 
 const formatMapping = (field: DocumentationField, zh = false): string => {
   if (!field.mapping) return '-';
+  const calc = field.mapping.calculation;
+  if (calc) {
+    const value = calc.kind === 'constant' ? calc.value : calc.kind === 'clear' ? 'null'
+      : `${field.mapping.sources[0]} + ${calc.by}`;
+    return `derived = ${value}`;
+  }
   if (!zh) {
     const source = field.mapping.sources.length ? ` from ${field.mapping.sources.join(', ')}` : '';
     const rule = field.mapping.rule ? `; rule: ${field.mapping.rule}` : '';

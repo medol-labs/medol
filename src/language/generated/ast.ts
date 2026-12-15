@@ -22,6 +22,7 @@ export type MedolKeywordNames =
     | "!="
     | "("
     | ")"
+    | "+"
     | ","
     | "-"
     | "."
@@ -1132,13 +1133,21 @@ export function isFieldAttribute(item: unknown): item is FieldAttribute {
 export interface FieldDerivation extends langium.AstNode {
     readonly $container: Field;
     readonly $type: 'FieldDerivation';
+    clear?: NullLiteral;
+    constant?: NumberLiteral;
+    increment?: number;
     lookupKey?: LookupKey;
+    previous?: FieldSource;
     sources: Array<FieldSource>;
 }
 
 export const FieldDerivation = {
     $type: 'FieldDerivation',
+    clear: 'clear',
+    constant: 'constant',
+    increment: 'increment',
     lookupKey: 'lookupKey',
+    previous: 'previous',
     sources: 'sources'
 } as const;
 
@@ -1505,7 +1514,7 @@ export function isNotifiable(item: unknown): item is Notifiable {
 }
 
 export interface NullLiteral extends langium.AstNode {
-    readonly $container: AssertValidation | Assignment | BinaryExpr | Condition | Eligibility | TypeOneOfConstraint;
+    readonly $container: AssertValidation | Assignment | BinaryExpr | Condition | Eligibility | FieldDerivation | TypeOneOfConstraint;
     readonly $type: 'NullLiteral';
 }
 
@@ -1518,7 +1527,7 @@ export function isNullLiteral(item: unknown): item is NullLiteral {
 }
 
 export interface NumberLiteral extends langium.AstNode {
-    readonly $container: AssertValidation | Assignment | BinaryExpr | Condition | Eligibility | TypeOneOfConstraint;
+    readonly $container: AssertValidation | Assignment | BinaryExpr | Condition | Eligibility | FieldDerivation | TypeOneOfConstraint;
     readonly $type: 'NumberLiteral';
     value: number;
 }
@@ -3022,8 +3031,20 @@ export class MedolAstReflection extends langium.AbstractAstReflection {
         FieldDerivation: {
             name: FieldDerivation.$type,
             properties: {
+                clear: {
+                    name: FieldDerivation.clear
+                },
+                constant: {
+                    name: FieldDerivation.constant
+                },
+                increment: {
+                    name: FieldDerivation.increment
+                },
                 lookupKey: {
                     name: FieldDerivation.lookupKey
+                },
+                previous: {
+                    name: FieldDerivation.previous
                 },
                 sources: {
                     name: FieldDerivation.sources,

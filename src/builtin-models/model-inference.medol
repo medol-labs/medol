@@ -1,0 +1,1237 @@
+domain ModelInference {
+  access policy InferenceCatalogAccess {}
+  access policy InferenceOwnerAccess {
+    callerScope from identity.userId
+  }
+  default access InferenceCatalogAccess
+
+  context ModelInference {
+    enum InferenceExecutionMode {
+      SYNC
+      ASYNC
+    }
+
+    note "Operation names include a contract version. Binding revisions pin a provider and model version. Retry preserves the frozen request."
+    note "An optional local ModelIntegration binding resolves a published model revision into the existing binding lifecycle. Freeze its route separately from schemaDigest. Keep manual providers independent."
+    risk "Reconcile unknown submissions by attempt ID. Replay must never execute a remote request."
+    risk "Restrict worker commands to trusted services. Enable data-access for owner filtering and authorize artifact reads separately."
+
+    slice DefineCapability {
+      actor InferenceAdministrator
+      port
+      startsLifecycle
+      command DefineCapability {
+        capabilityId: UUID id generated technical
+        operation: String
+        inputSchema: Text
+        outputSchema: Text
+      }
+      event CapabilityDefined {
+        capabilityId: UUID id
+        operation: String
+        inputSchema: Text
+        outputSchema: Text
+        schemaDigest: String portOutput
+      }
+      state Draft
+      specification "DefineCapability contract" {
+        rule """Validate both JSON Schemas and compute their canonical digest. Publish a new versioned operation for contract changes."""
+        expression {
+          unique InferenceCapability.operation
+          assert DefineCapability.operation != ""
+        }
+        scenario "Success" {
+          when DefineCapability { operation = "Score@v1" inputSchema = "{}" outputSchema = "{}" }
+          then CapabilityDefined
+        }
+        scenario "Duplicate operation" {
+          given CapabilityDefined { operation = "Score@v1" }
+          when DefineCapability { operation = "Score@v1" }
+          then reject "Duplicate operation"
+        }
+        scenario "Empty operation" {
+          when DefineCapability { operation = "" }
+          then reject "Empty operation"
+        }
+      }
+      specification "DefineCapability decision" {
+        scenario "Invalid schema" {
+          when DefineCapability { inputSchema = "invalid" }
+          then reject "Invalid schema"
+        }
+      }
+    }
+
+    slice EnableCapability {
+      actor InferenceAdministrator
+      reactsTo CapabilityDefined
+      reactsTo CapabilityDisabled
+      command EnableCapability {
+        capabilityId: UUID id from InferenceCapabilityCatalog.capabilityId
+      }
+      event CapabilityEnabled {
+        capabilityId: UUID id
+        operation: String from CapabilityDefined.operation
+        inputSchema: Text from CapabilityDefined.inputSchema
+        outputSchema: Text from CapabilityDefined.outputSchema
+        schemaDigest: String from CapabilityDefined.schemaDigest
+      }
+      state Enabled
+      specification "EnableCapability contract" {
+        rule """Keep the immutable contract. Disabling prevents new tasks without changing existing snapshots."""
+        scenario "Success" {
+          given CapabilityDefined
+          when EnableCapability
+          then CapabilityEnabled
+        }
+      }
+    }
+
+    slice DisableCapability {
+      actor InferenceAdministrator
+      reactsTo CapabilityEnabled
+      command DisableCapability {
+        capabilityId: UUID id from InferenceCapabilityCatalog.capabilityId
+      }
+      event CapabilityDisabled {
+        capabilityId: UUID id
+        operation: String from CapabilityDefined.operation
+        inputSchema: Text from CapabilityDefined.inputSchema
+        outputSchema: Text from CapabilityDefined.outputSchema
+        schemaDigest: String from CapabilityDefined.schemaDigest
+      }
+      state Disabled
+      specification "DisableCapability contract" {
+        rule """Keep the immutable contract. Disabling prevents new tasks without changing existing snapshots."""
+        scenario "Success" {
+          given CapabilityDefined
+          given CapabilityEnabled
+          when DisableCapability
+          then CapabilityDisabled
+        }
+      }
+    }
+
+    slice InferenceCapabilityCatalog {
+      actor InferenceAdministrator
+      readmodel InferenceCapabilityCatalog[] {
+        capabilityId: UUID id from CapabilityDefined.capabilityId, CapabilityEnabled.capabilityId, CapabilityDisabled.capabilityId
+        operation: String display query from CapabilityDefined.operation, CapabilityEnabled.operation, CapabilityDisabled.operation
+        inputSchema: Text from CapabilityDefined.inputSchema, CapabilityEnabled.inputSchema, CapabilityDisabled.inputSchema
+        outputSchema: Text from CapabilityDefined.outputSchema, CapabilityEnabled.outputSchema, CapabilityDisabled.outputSchema
+        schemaDigest: String from CapabilityDefined.schemaDigest, CapabilityEnabled.schemaDigest, CapabilityDisabled.schemaDigest
+        state: InferenceCapability.State query generated
+        subscribe CapabilityDefined
+        subscribe CapabilityEnabled
+        subscribe CapabilityDisabled
+        eligible for DefineBinding when { InferenceCapability.state == Enabled }
+      }
+    }
+
+    slice DefineBinding {
+      actor InferenceAdministrator
+      startsLifecycle
+      command DefineBinding {
+        bindingId: UUID id generated technical
+        capabilityId: UUID from InferenceCapabilityCatalog.capabilityId
+        operation: String derived from InferenceCapabilityCatalog.operation by capabilityId
+        schemaDigest: String derived from InferenceCapabilityCatalog.schemaDigest by capabilityId
+        revision: Long
+        providerKey: String
+        modelVersion: String
+        executionMode: InferenceExecutionMode
+        timeoutSeconds: Long
+        maxAttempts: Long
+        supportsCancellation: Boolean
+      }
+      event BindingDefined {
+        bindingId: UUID id
+        capabilityId: UUID
+        operation: String
+        schemaDigest: String
+        revision: Long
+        providerKey: String
+        modelVersion: String
+        executionMode: InferenceExecutionMode
+        timeoutSeconds: Long
+        maxAttempts: Long
+        supportsCancellation: Boolean
+      }
+      state Draft
+      specification "DefineBinding contract" {
+        rule """Require an enabled capability and a compatible provider. Count the first attempt toward maxAttempts."""
+        expression {
+          unique (InferenceBinding.capabilityId, InferenceBinding.revision)
+          assert DefineBinding.revision > 0
+          assert DefineBinding.timeoutSeconds > 0
+          assert DefineBinding.maxAttempts > 0
+        }
+        scenario "Success" {
+          when DefineBinding { revision = 1 timeoutSeconds = 60 maxAttempts = 3 }
+          then BindingDefined
+        }
+        scenario "Invalid revision" {
+          when DefineBinding { revision = 0 }
+          then reject "Invalid revision"
+        }
+        scenario "Invalid timeoutSeconds" {
+          when DefineBinding { timeoutSeconds = 0 }
+          then reject "Invalid timeoutSeconds"
+        }
+        scenario "Invalid maxAttempts" {
+          when DefineBinding { maxAttempts = 0 }
+          then reject "Invalid maxAttempts"
+        }
+        scenario "Duplicate revision" {
+          given BindingDefined { capabilityId = "00000000-0000-4000-8000-000000000003" revision = 1 }
+          when DefineBinding { capabilityId = "00000000-0000-4000-8000-000000000003" revision = 1 }
+          then reject "Duplicate revision"
+        }
+      }
+    }
+
+    slice ActivateBinding {
+      actor InferenceAdministrator
+      reactsTo BindingDefined
+      reactsTo BindingDisabled
+      command ActivateBinding {
+        bindingId: UUID id from InferenceBindingCatalog.bindingId
+      }
+      event BindingActivated {
+        bindingId: UUID id
+        capabilityId: UUID from BindingDefined.capabilityId
+        operation: String from BindingDefined.operation
+        schemaDigest: String from BindingDefined.schemaDigest
+        revision: Long from BindingDefined.revision
+        providerKey: String from BindingDefined.providerKey
+        modelVersion: String from BindingDefined.modelVersion
+        executionMode: InferenceExecutionMode from BindingDefined.executionMode
+        timeoutSeconds: Long from BindingDefined.timeoutSeconds
+        maxAttempts: Long from BindingDefined.maxAttempts
+        supportsCancellation: Boolean from BindingDefined.supportsCancellation
+      }
+      state Active
+      specification "ActivateBinding contract" {
+        rule """Serialize activation per capability. Require an enabled capability and at most one active revision. Disabling preserves frozen tasks."""
+        scenario "Success" {
+          given BindingDefined
+          when ActivateBinding
+          then BindingActivated
+        }
+        scenario "Another revision is active" {
+          given BindingDefined { bindingId = "00000000-0000-4000-8000-000000000002" capabilityId = "00000000-0000-4000-8000-000000000003" revision = 2 }
+          given BindingActivated { bindingId = "00000000-0000-4000-8000-000000000001" capabilityId = "00000000-0000-4000-8000-000000000003" revision = 1 }
+          when ActivateBinding { bindingId = "00000000-0000-4000-8000-000000000002" }
+          then reject "Another revision is active"
+        }
+      }
+    }
+
+    slice DisableBinding {
+      actor InferenceAdministrator
+      reactsTo BindingActivated
+      command DisableBinding {
+        bindingId: UUID id from InferenceBindingCatalog.bindingId
+      }
+      event BindingDisabled {
+        bindingId: UUID id
+        capabilityId: UUID from BindingDefined.capabilityId
+        operation: String from BindingDefined.operation
+        schemaDigest: String from BindingDefined.schemaDigest
+        revision: Long from BindingDefined.revision
+        providerKey: String from BindingDefined.providerKey
+        modelVersion: String from BindingDefined.modelVersion
+        executionMode: InferenceExecutionMode from BindingDefined.executionMode
+        timeoutSeconds: Long from BindingDefined.timeoutSeconds
+        maxAttempts: Long from BindingDefined.maxAttempts
+        supportsCancellation: Boolean from BindingDefined.supportsCancellation
+      }
+      state Disabled
+      specification "DisableBinding contract" {
+        rule """Serialize activation per capability. Require an enabled capability and at most one active revision. Disabling preserves frozen tasks."""
+        scenario "Success" {
+          given BindingDefined
+          given BindingActivated
+          when DisableBinding
+          then BindingDisabled
+        }
+      }
+    }
+
+    slice InferenceBindingCatalog {
+      actor InferenceAdministrator
+      readmodel InferenceBindingCatalog[] {
+        bindingId: UUID id from BindingDefined.bindingId, BindingActivated.bindingId, BindingDisabled.bindingId
+        capabilityId: UUID query from BindingDefined.capabilityId, BindingActivated.capabilityId, BindingDisabled.capabilityId
+        operation: String display query from BindingDefined.operation, BindingActivated.operation, BindingDisabled.operation
+        schemaDigest: String from BindingDefined.schemaDigest, BindingActivated.schemaDigest, BindingDisabled.schemaDigest
+        revision: Long from BindingDefined.revision, BindingActivated.revision, BindingDisabled.revision
+        providerKey: String from BindingDefined.providerKey, BindingActivated.providerKey, BindingDisabled.providerKey
+        modelVersion: String from BindingDefined.modelVersion, BindingActivated.modelVersion, BindingDisabled.modelVersion
+        executionMode: InferenceExecutionMode from BindingDefined.executionMode, BindingActivated.executionMode, BindingDisabled.executionMode
+        timeoutSeconds: Long from BindingDefined.timeoutSeconds, BindingActivated.timeoutSeconds, BindingDisabled.timeoutSeconds
+        maxAttempts: Long from BindingDefined.maxAttempts, BindingActivated.maxAttempts, BindingDisabled.maxAttempts
+        supportsCancellation: Boolean from BindingDefined.supportsCancellation, BindingActivated.supportsCancellation, BindingDisabled.supportsCancellation
+        state: InferenceBinding.State query generated
+        subscribe BindingDefined
+        subscribe BindingActivated
+        subscribe BindingDisabled
+        eligible for DisableBinding when { InferenceBinding.state == Active }
+      }
+    }
+
+    slice CreateInferenceTask {
+      actor InferenceCaller
+      port
+      startsLifecycle
+      command CreateInferenceTask {
+        taskId: UUID id generated technical
+        requestId: UUID
+        operation: String
+        inputJson: Text
+      }
+      event InferenceTaskCreated {
+        taskId: UUID id
+        requestId: UUID
+        operation: String
+        inputJson: Text
+        callerScope: UUID portOutput
+        inputDigest: String portOutput
+        bindingId: UUID portOutput
+        capabilityId: UUID portOutput
+        schemaDigest: String portOutput
+        revision: Long portOutput
+        providerKey: String portOutput
+        modelVersion: String portOutput
+        executionMode: InferenceExecutionMode portOutput
+        timeoutSeconds: Long portOutput
+        maxAttempts: Long portOutput
+        supportsCancellation: Boolean portOutput
+        createdAt: DateTime portOutput
+      }
+      state Created
+      specification "CreateInferenceTask contract" {
+        rule """Resolve the authenticated owner. Atomically reuse the original task for identical owner and request ID before selecting an enabled operation and active binding. Validate input and freeze its digest and binding."""
+        expression {
+          assert CreateInferenceTask.operation != ""
+        }
+        scenario "Success" {
+          when CreateInferenceTask { operation = "Score@v1" inputJson = "{}" }
+          then InferenceTaskCreated
+        }
+        scenario "Empty operation" {
+          when CreateInferenceTask { operation = "" }
+          then reject "Empty operation"
+        }
+      }
+      specification "CreateInferenceTask decision" {
+        scenario "No enabled capability or active binding" {
+          when CreateInferenceTask { operation = "Unavailable@v1" }
+          then reject "No enabled capability or active binding"
+        }
+        scenario "Missing input" {
+          when CreateInferenceTask { inputJson = "" }
+          then reject "Missing input"
+        }
+        scenario "Input violates schema" {
+          when CreateInferenceTask { inputJson = "invalid" }
+          then reject "Input violates schema"
+        }
+        scenario "Request ID reused with different input" {
+          given InferenceTaskCreated { requestId = "00000000-0000-4000-8000-000000000001" inputJson = "1" }
+          when CreateInferenceTask { requestId = "00000000-0000-4000-8000-000000000001" inputJson = "2" }
+          then reject "Request ID reused with different input"
+        }
+      }
+    }
+
+    slice StartInferenceAttempt {
+      actor InferenceWorker
+      port
+      reactsTo InferenceTaskCreated
+      automation StartInference {
+        on InferenceTaskCreated
+        emits StartInferenceAttempt
+      }
+      command StartInferenceAttempt {
+        taskId: UUID id from InferenceTaskCreated.taskId
+        attemptId: UUID generated technical
+      }
+      event InferenceAttemptStarted {
+        taskId: UUID id
+        attemptId: UUID
+        attemptNo: Long derived = 1
+        startedAt: DateTime portOutput
+        deadline: DateTime portOutput
+        callerScope: UUID from InferenceTaskCreated.callerScope
+        maxAttempts: Long from InferenceTaskCreated.maxAttempts
+        timeoutSeconds: Long from InferenceTaskCreated.timeoutSeconds
+        bindingId: UUID from InferenceTaskCreated.bindingId
+        revision: Long from InferenceTaskCreated.revision
+        operation: String from InferenceTaskCreated.operation
+        modelVersion: String from InferenceTaskCreated.modelVersion
+        inputDigest: String from InferenceTaskCreated.inputDigest
+      }
+      state Submitting
+      specification "StartInferenceAttempt contract" {
+        rule """Persist attempt one before dispatch. Compute its deadline from the frozen timeout. Ignore repeated delivery of the creation event."""
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          when StartInferenceAttempt
+          then InferenceAttemptStarted
+        }
+      }
+    }
+
+    slice RetryInference {
+      actor InferenceOperator
+      port
+      reactsTo InferenceFailed
+      command RetryInference {
+        taskId: UUID id from InferenceTaskList.taskId
+        failedAttemptId: UUID derived from InferenceTaskList.attemptId by taskId
+        attemptId: UUID generated technical
+      }
+      event InferenceRetryStarted {
+        taskId: UUID id
+        attemptId: UUID
+        attemptNo: Long derived = InferenceTask.attemptNo + 1
+        progressPercent: Int? derived = null
+        observedAt: DateTime? derived = null
+        reasonCode: String? derived = null
+        failedAt: DateTime? derived = null
+        retryable: Boolean? derived = null
+        executionId: String? derived = null
+        startedAt: DateTime portOutput
+        deadline: DateTime portOutput
+        callerScope: UUID from InferenceTaskCreated.callerScope
+        maxAttempts: Long from InferenceTaskCreated.maxAttempts
+        timeoutSeconds: Long from InferenceTaskCreated.timeoutSeconds
+        bindingId: UUID from InferenceTaskCreated.bindingId
+        revision: Long from InferenceTaskCreated.revision
+        operation: String from InferenceTaskCreated.operation
+        modelVersion: String from InferenceTaskCreated.modelVersion
+        inputDigest: String from InferenceTaskCreated.inputDigest
+      }
+      state Submitting
+      specification "RetryInference contract" {
+        rule """Persist the attempt before dispatch. Retry only the latest failed attempt if retryable and below the frozen limit. Compute attemptNo from history and deadline from the frozen timeout."""
+        expression {
+          assert RetryInference.failedAttemptId == InferenceTask.attemptId
+          assert InferenceTask.retryable == true
+          assert InferenceTask.attemptNo < InferenceTask.maxAttempts
+        }
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          given InferenceFailed { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 retryable = true maxAttempts = 3 modelVersion = "v1" }
+          when RetryInference { failedAttemptId = "00000000-0000-4000-8000-000000000001" }
+          then InferenceRetryStarted
+        }
+        scenario "Failure is not retryable" {
+          given InferenceFailed { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 retryable = false maxAttempts = 2 }
+          when RetryInference { failedAttemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Failure is not retryable"
+        }
+        scenario "Attempt limit exhausted" {
+          given InferenceTaskCreated { maxAttempts = 2 }
+          given InferenceFailed { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 2 retryable = true maxAttempts = 2 }
+          when RetryInference { failedAttemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Attempt limit exhausted"
+        }
+        scenario "Stale retry" {
+          given InferenceFailed { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when RetryInference { failedAttemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Stale retry"
+        }
+      }
+    }
+
+    slice RecordAcceptance {
+      actor InferenceWorker
+      reactsTo InferenceAttemptStarted
+      reactsTo InferenceRetryStarted
+      reactsTo InferenceSubmissionUnknown
+      command RecordAcceptance {
+        taskId: UUID id
+        attemptId: UUID
+        executionId: String
+      }
+      event InferenceAccepted {
+        taskId: UUID id
+        attemptId: UUID
+        executionId: String
+        callerScope: UUID from InferenceTaskCreated.callerScope
+      }
+      state Running
+      specification "RecordAcceptance contract" {
+        rule """Match the current attempt and authenticated worker. Persist the provider handle."""
+        expression {
+          assert RecordAcceptance.executionId != ""
+        }
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          when RecordAcceptance { attemptId = "00000000-0000-4000-8000-000000000001" executionId = "run-1" }
+          then InferenceAccepted
+        }
+        scenario "Missing handle" {
+          given InferenceAttemptStarted
+          when RecordAcceptance { executionId = "" }
+          then reject "Missing handle"
+        }
+      }
+      specification "RecordAcceptance state checks" {
+        expression {
+          assert RecordAcceptance.attemptId == InferenceTask.attemptId
+        }
+        scenario "Stale attempt" {
+          given InferenceRetryStarted { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when RecordAcceptance { attemptId = "00000000-0000-4000-8000-000000000001" executionId = "run-1" }
+          then reject "Stale attempt"
+        }
+      }
+    }
+
+    slice MarkSubmissionUnknown {
+      actor InferenceWorker
+      reactsTo InferenceAttemptStarted
+      reactsTo InferenceRetryStarted
+      command MarkSubmissionUnknown {
+        taskId: UUID id
+        attemptId: UUID
+        reasonCode: String
+      }
+      event InferenceSubmissionUnknown {
+        taskId: UUID id
+        attemptId: UUID
+        reasonCode: String
+        callerScope: UUID from InferenceTaskCreated.callerScope
+      }
+      state SubmitUnknown
+      specification "MarkSubmissionUnknown contract" {
+        rule """Match the current attempt and authenticated worker. Reconcile by attempt ID without creating another attempt."""
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          when MarkSubmissionUnknown { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then InferenceSubmissionUnknown
+        }
+      }
+      specification "MarkSubmissionUnknown state checks" {
+        expression {
+          assert MarkSubmissionUnknown.attemptId == InferenceTask.attemptId
+        }
+        scenario "Stale attempt" {
+          given InferenceRetryStarted { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when MarkSubmissionUnknown { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Stale attempt"
+        }
+      }
+    }
+
+    slice MarkCancellationUnknown {
+      actor InferenceWorker
+      reactsTo InferenceCancellationRequested
+      command MarkCancellationUnknown {
+        taskId: UUID id
+        attemptId: UUID
+        reasonCode: String
+      }
+      event InferenceCancellationUnknown {
+        taskId: UUID id
+        attemptId: UUID
+        reasonCode: String
+        callerScope: UUID from InferenceTaskCreated.callerScope
+      }
+      state CancelUnknown
+      specification "MarkCancellationUnknown contract" {
+        rule """Match the current attempt and authenticated worker. Observe the pending cancellation without submitting again."""
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          given InferenceAccepted { attemptId = "00000000-0000-4000-8000-000000000001" executionId = "run-1" }
+          given InferenceCancellationRequested { attemptId = "00000000-0000-4000-8000-000000000001" }
+          when MarkCancellationUnknown { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then InferenceCancellationUnknown
+        }
+      }
+      specification "MarkCancellationUnknown state checks" {
+        expression {
+          assert MarkCancellationUnknown.attemptId == InferenceTask.attemptId
+        }
+        scenario "Stale attempt" {
+          given InferenceCancellationRequested { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when MarkCancellationUnknown { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Stale attempt"
+        }
+      }
+    }
+
+    slice RecordInferenceProgress {
+      actor InferenceWorker
+      reactsTo InferenceAccepted
+      reactsTo InferenceCancellationDenied
+      reactsTo InferenceProgressRecorded
+      command RecordInferenceProgress {
+        taskId: UUID id
+        attemptId: UUID
+        progressPercent: Int
+        observedAt: DateTime
+      }
+      event InferenceProgressRecorded {
+        taskId: UUID id
+        attemptId: UUID
+        progressPercent: Int
+        observedAt: DateTime
+        callerScope: UUID from InferenceTaskCreated.callerScope
+      }
+      state Running
+      specification "RecordInferenceProgress contract" {
+        rule """Match the current attempt and authenticated worker. Ignore stale observations. A failed poll does not change the running state."""
+        expression {
+          assert RecordInferenceProgress.progressPercent >= 0
+          assert RecordInferenceProgress.progressPercent <= 100
+        }
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          given InferenceAccepted { attemptId = "00000000-0000-4000-8000-000000000001" executionId = "run-1" }
+          when RecordInferenceProgress { attemptId = "00000000-0000-4000-8000-000000000001" progressPercent = 50 }
+          then InferenceProgressRecorded
+        }
+        scenario "Progress out of range" {
+          given InferenceAccepted
+          when RecordInferenceProgress { progressPercent = 101 }
+          then reject "Progress out of range"
+        }
+        scenario "Negative progress" {
+          given InferenceAccepted
+          when RecordInferenceProgress { progressPercent = -1 }
+          then reject "Negative progress"
+        }
+      }
+      specification "RecordInferenceProgress state checks" {
+        expression {
+          assert RecordInferenceProgress.attemptId == InferenceTask.attemptId
+        }
+        scenario "Stale attempt" {
+          given InferenceAccepted { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when RecordInferenceProgress { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Stale attempt"
+        }
+      }
+    }
+
+    slice CompleteInference {
+      actor InferenceWorker
+      reactsTo InferenceAttemptStarted
+      reactsTo InferenceRetryStarted
+      reactsTo InferenceAccepted
+      reactsTo InferenceCancellationDenied
+      reactsTo InferenceProgressRecorded
+      reactsTo InferenceCancellationRequested
+      reactsTo InferenceSubmissionUnknown
+      reactsTo InferenceCancellationUnknown
+      command CompleteInference {
+        taskId: UUID id
+        attemptId: UUID
+        outputJson: Text
+        outputDigest: String
+        actualVersion: String
+        completedAt: DateTime
+      }
+      event InferenceCompleted {
+        taskId: UUID id
+        attemptId: UUID
+        outputJson: Text
+        outputDigest: String
+        actualVersion: String
+        completedAt: DateTime
+        callerScope: UUID from InferenceTaskCreated.callerScope
+        requestId: UUID from InferenceTaskCreated.requestId
+        operation: String from InferenceTaskCreated.operation
+        inputDigest: String from InferenceTaskCreated.inputDigest
+        bindingId: UUID from InferenceTaskCreated.bindingId
+        capabilityId: UUID from InferenceTaskCreated.capabilityId
+        schemaDigest: String from InferenceTaskCreated.schemaDigest
+        revision: Long from InferenceTaskCreated.revision
+        providerKey: String from InferenceTaskCreated.providerKey
+        modelVersion: String from InferenceTaskCreated.modelVersion
+        executionMode: InferenceExecutionMode from InferenceTaskCreated.executionMode
+        timeoutSeconds: Long from InferenceTaskCreated.timeoutSeconds
+        maxAttempts: Long from InferenceTaskCreated.maxAttempts
+        supportsCancellation: Boolean from InferenceTaskCreated.supportsCancellation
+        createdAt: DateTime from InferenceTaskCreated.createdAt
+      }
+      state Completed
+      specification "CompleteInference contract" {
+        rule """Match the current attempt and authenticated worker. Verify the actual version, output schema, digest and artifact access before accepting a result."""
+        expression {
+          assert CompleteInference.actualVersion != ""
+        }
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          when CompleteInference { attemptId = "00000000-0000-4000-8000-000000000001" actualVersion = "v1" outputJson = "{}" }
+          then InferenceCompleted
+        }
+        scenario "Missing version" {
+          given InferenceAttemptStarted
+          when CompleteInference { actualVersion = "" }
+          then reject "Missing version"
+        }
+      }
+      specification "CompleteInference decision" {
+        scenario "Missing output" {
+          given InferenceAttemptStarted
+          when CompleteInference { outputJson = "" }
+          then reject "Missing output"
+        }
+        scenario "Invalid output" {
+          given InferenceAttemptStarted
+          when CompleteInference { outputJson = "invalid" }
+          then reject "Invalid output"
+        }
+      }
+      specification "CompleteInference state checks" {
+        expression {
+          assert CompleteInference.attemptId == InferenceTask.attemptId
+          assert CompleteInference.actualVersion == InferenceTask.modelVersion
+        }
+        scenario "Stale attempt" {
+          given InferenceRetryStarted { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when CompleteInference { attemptId = "00000000-0000-4000-8000-000000000001" actualVersion = "v1" }
+          then reject "Stale attempt"
+        }
+        scenario "Wrong model version" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          when CompleteInference { attemptId = "00000000-0000-4000-8000-000000000001" actualVersion = "v2" }
+          then reject "Wrong model version"
+        }
+      }
+    }
+
+    slice FailInference {
+      actor InferenceWorker
+      reactsTo InferenceAttemptStarted
+      reactsTo InferenceRetryStarted
+      reactsTo InferenceAccepted
+      reactsTo InferenceCancellationDenied
+      reactsTo InferenceProgressRecorded
+      reactsTo InferenceCancellationRequested
+      reactsTo InferenceSubmissionUnknown
+      reactsTo InferenceCancellationUnknown
+      command FailInference {
+        taskId: UUID id
+        attemptId: UUID
+        reasonCode: String
+        retryable: Boolean
+        failedAt: DateTime
+      }
+      event InferenceFailed {
+        taskId: UUID id
+        attemptId: UUID
+        reasonCode: String
+        retryable: Boolean
+        failedAt: DateTime
+        callerScope: UUID from InferenceTaskCreated.callerScope
+        attemptNo: Long from InferenceAttemptStarted.attemptNo, InferenceRetryStarted.attemptNo
+        maxAttempts: Long from InferenceTaskCreated.maxAttempts
+        requestId: UUID from InferenceTaskCreated.requestId
+        operation: String from InferenceTaskCreated.operation
+        bindingId: UUID from InferenceTaskCreated.bindingId
+        modelVersion: String from InferenceTaskCreated.modelVersion
+      }
+      state Failed
+      specification "FailInference contract" {
+        rule """Match the current attempt and authenticated worker. Only definitive failures end an attempt. Transport timeouts require observation."""
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          when FailInference { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then InferenceFailed
+        }
+      }
+      specification "FailInference state checks" {
+        expression {
+          assert FailInference.attemptId == InferenceTask.attemptId
+        }
+        scenario "Stale attempt" {
+          given InferenceRetryStarted { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when FailInference { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Stale attempt"
+        }
+      }
+    }
+
+    slice CancelCreatedInference {
+      actor InferenceOperator
+      reactsTo InferenceTaskCreated
+      command CancelCreatedInference {
+        taskId: UUID id from InferenceTaskList.taskId
+      }
+      event CreatedInferenceCancelled {
+        taskId: UUID id
+        callerScope: UUID from InferenceTaskCreated.callerScope
+      }
+      state Cancelled
+      specification "CancelCreatedInference contract" {
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          when CancelCreatedInference
+          then CreatedInferenceCancelled
+        }
+      }
+    }
+
+    slice CancelInference {
+      actor InferenceOperator
+      reactsTo InferenceAccepted
+      reactsTo InferenceCancellationDenied
+      reactsTo InferenceProgressRecorded
+      command CancelInference {
+        taskId: UUID id from InferenceTaskList.taskId
+        attemptId: UUID derived from InferenceTaskList.attemptId by taskId
+      }
+      event InferenceCancellationRequested {
+        taskId: UUID id
+        attemptId: UUID
+        callerScope: UUID from InferenceTaskCreated.callerScope
+      }
+      state Cancelling
+      specification "CancelInference contract" {
+        rule """Check the current attempt and frozen cancellation support."""
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          given InferenceAccepted { attemptId = "00000000-0000-4000-8000-000000000001" executionId = "run-1" }
+          when CancelInference { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then InferenceCancellationRequested
+        }
+      }
+      specification "CancelInference state checks" {
+        expression {
+          assert CancelInference.attemptId == InferenceTask.attemptId
+          assert InferenceTask.supportsCancellation == true
+        }
+        scenario "Stale attempt" {
+          given InferenceAccepted { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when CancelInference { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Stale attempt"
+        }
+        scenario "Cancellation unsupported" {
+          given InferenceTaskCreated { supportsCancellation = false }
+          given InferenceAccepted { attemptId = "00000000-0000-4000-8000-000000000001" executionId = "run-1" }
+          when CancelInference { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Cancellation unsupported"
+        }
+      }
+    }
+
+    slice ConfirmCancellation {
+      actor InferenceWorker
+      reactsTo InferenceCancellationRequested
+      reactsTo InferenceCancellationUnknown
+      command ConfirmCancellation {
+        taskId: UUID id
+        attemptId: UUID
+        cancelledAt: DateTime
+      }
+      event InferenceCancelled {
+        taskId: UUID id
+        attemptId: UUID
+        cancelledAt: DateTime
+        callerScope: UUID from InferenceTaskCreated.callerScope
+      }
+      state Cancelled
+      specification "ConfirmCancellation contract" {
+        rule """Match the current attempt and authenticated worker. Require provider confirmation of requested cancellation."""
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          given InferenceAccepted { attemptId = "00000000-0000-4000-8000-000000000001" executionId = "run-1" }
+          given InferenceCancellationRequested { attemptId = "00000000-0000-4000-8000-000000000001" }
+          when ConfirmCancellation { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then InferenceCancelled
+        }
+        scenario "Cancellation not requested" {
+          given InferenceSubmissionUnknown
+          when ConfirmCancellation
+          then reject "Cancellation not requested"
+        }
+      }
+      specification "ConfirmCancellation state checks" {
+        expression {
+          assert ConfirmCancellation.attemptId == InferenceTask.attemptId
+        }
+        scenario "Stale attempt" {
+          given InferenceCancellationRequested { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when ConfirmCancellation { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Stale attempt"
+        }
+      }
+    }
+
+    slice RecordCancellationDenied {
+      actor InferenceWorker
+      reactsTo InferenceCancellationRequested
+      reactsTo InferenceCancellationUnknown
+      command RecordCancellationDenied {
+        taskId: UUID id
+        attemptId: UUID
+        reasonCode: String
+      }
+      event InferenceCancellationDenied {
+        taskId: UUID id
+        attemptId: UUID
+        reasonCode: String
+        callerScope: UUID from InferenceTaskCreated.callerScope
+      }
+      state Running
+      specification "RecordCancellationDenied contract" {
+        rule """Match the current attempt and authenticated worker. Keep the original execution handle."""
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          given InferenceAccepted { attemptId = "00000000-0000-4000-8000-000000000001" executionId = "run-1" }
+          given InferenceCancellationRequested { attemptId = "00000000-0000-4000-8000-000000000001" }
+          when RecordCancellationDenied { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then InferenceCancellationDenied
+        }
+      }
+      specification "RecordCancellationDenied state checks" {
+        expression {
+          assert RecordCancellationDenied.attemptId == InferenceTask.attemptId
+        }
+        scenario "Stale attempt" {
+          given InferenceCancellationRequested { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when RecordCancellationDenied { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Stale attempt"
+        }
+      }
+    }
+
+    slice InferenceTaskList {
+      actor InferenceOperator
+      readmodel InferenceTaskList[] {
+        access InferenceOwnerAccess
+        taskId: UUID id from InferenceTaskCreated.taskId, InferenceAttemptStarted.taskId, InferenceRetryStarted.taskId, InferenceAccepted.taskId, InferenceSubmissionUnknown.taskId, InferenceCancellationUnknown.taskId, InferenceProgressRecorded.taskId, InferenceCompleted.taskId, InferenceFailed.taskId, CreatedInferenceCancelled.taskId, InferenceCancellationRequested.taskId, InferenceCancelled.taskId, InferenceCancellationDenied.taskId
+        callerScope: UUID from InferenceTaskCreated.callerScope, InferenceAttemptStarted.callerScope, InferenceRetryStarted.callerScope, InferenceAccepted.callerScope, InferenceSubmissionUnknown.callerScope, InferenceCancellationUnknown.callerScope, InferenceProgressRecorded.callerScope, InferenceCompleted.callerScope, InferenceFailed.callerScope, CreatedInferenceCancelled.callerScope, InferenceCancellationRequested.callerScope, InferenceCancelled.callerScope, InferenceCancellationDenied.callerScope
+        requestId: UUID query from InferenceTaskCreated.requestId, InferenceCompleted.requestId, InferenceFailed.requestId
+        operation: String display query from InferenceTaskCreated.operation, InferenceAttemptStarted.operation, InferenceRetryStarted.operation, InferenceCompleted.operation, InferenceFailed.operation
+        bindingId: UUID from InferenceTaskCreated.bindingId, InferenceAttemptStarted.bindingId, InferenceRetryStarted.bindingId, InferenceCompleted.bindingId, InferenceFailed.bindingId
+        modelVersion: String from InferenceTaskCreated.modelVersion, InferenceAttemptStarted.modelVersion, InferenceRetryStarted.modelVersion, InferenceCompleted.modelVersion, InferenceFailed.modelVersion
+        createdAt: DateTime from InferenceTaskCreated.createdAt, InferenceCompleted.createdAt
+        attemptId: UUID? from InferenceAttemptStarted.attemptId, InferenceRetryStarted.attemptId, InferenceAccepted.attemptId, InferenceSubmissionUnknown.attemptId, InferenceCancellationUnknown.attemptId, InferenceProgressRecorded.attemptId, InferenceCompleted.attemptId, InferenceFailed.attemptId, InferenceCancellationRequested.attemptId, InferenceCancelled.attemptId, InferenceCancellationDenied.attemptId
+        attemptNo: Long? from InferenceAttemptStarted.attemptNo, InferenceRetryStarted.attemptNo, InferenceFailed.attemptNo
+        deadline: DateTime? from InferenceAttemptStarted.deadline, InferenceRetryStarted.deadline
+        progressPercent: Int? from InferenceRetryStarted.progressPercent, InferenceProgressRecorded.progressPercent
+        observedAt: DateTime? from InferenceRetryStarted.observedAt, InferenceProgressRecorded.observedAt
+        reasonCode: String? from InferenceRetryStarted.reasonCode, InferenceSubmissionUnknown.reasonCode, InferenceCancellationUnknown.reasonCode, InferenceFailed.reasonCode, InferenceCancellationDenied.reasonCode
+        state: InferenceTask.State query generated
+        retryable: Boolean? from InferenceRetryStarted.retryable, InferenceFailed.retryable
+        supportsCancellation: Boolean from InferenceTaskCreated.supportsCancellation, InferenceCompleted.supportsCancellation
+        subscribe InferenceTaskCreated
+        subscribe InferenceAttemptStarted
+        subscribe InferenceRetryStarted
+        subscribe InferenceAccepted
+        subscribe InferenceSubmissionUnknown
+        subscribe InferenceCancellationUnknown
+        subscribe InferenceProgressRecorded
+        subscribe InferenceCompleted
+        subscribe InferenceFailed
+        subscribe CreatedInferenceCancelled
+        subscribe InferenceCancellationRequested
+        subscribe InferenceCancelled
+        subscribe InferenceCancellationDenied
+        eligible for RetryInference when {
+          InferenceTask.state == Failed
+          InferenceTaskList.retryable == true
+        }
+        eligible for CancelInference when {
+          InferenceTask.state == Running
+          InferenceTaskList.supportsCancellation == true
+        }
+        eligible for CancelCreatedInference when { InferenceTask.state == Created }
+      }
+    }
+
+    slice InferenceTaskDetail {
+      actor InferenceOperator
+      readmodel InferenceTaskDetail[] {
+        access InferenceOwnerAccess
+        taskId: UUID id from InferenceTaskCreated.taskId, InferenceAttemptStarted.taskId, InferenceRetryStarted.taskId, InferenceAccepted.taskId, InferenceSubmissionUnknown.taskId, InferenceCancellationUnknown.taskId, InferenceProgressRecorded.taskId, InferenceCompleted.taskId, InferenceFailed.taskId, CreatedInferenceCancelled.taskId, InferenceCancellationRequested.taskId, InferenceCancelled.taskId, InferenceCancellationDenied.taskId
+        callerScope: UUID from InferenceTaskCreated.callerScope, InferenceAttemptStarted.callerScope, InferenceRetryStarted.callerScope, InferenceAccepted.callerScope, InferenceSubmissionUnknown.callerScope, InferenceCancellationUnknown.callerScope, InferenceProgressRecorded.callerScope, InferenceCompleted.callerScope, InferenceFailed.callerScope, CreatedInferenceCancelled.callerScope, InferenceCancellationRequested.callerScope, InferenceCancelled.callerScope, InferenceCancellationDenied.callerScope
+        requestId: UUID query from InferenceTaskCreated.requestId, InferenceCompleted.requestId, InferenceFailed.requestId
+        operation: String display query from InferenceTaskCreated.operation, InferenceAttemptStarted.operation, InferenceRetryStarted.operation, InferenceCompleted.operation, InferenceFailed.operation
+        bindingId: UUID from InferenceTaskCreated.bindingId, InferenceAttemptStarted.bindingId, InferenceRetryStarted.bindingId, InferenceCompleted.bindingId, InferenceFailed.bindingId
+        modelVersion: String from InferenceTaskCreated.modelVersion, InferenceAttemptStarted.modelVersion, InferenceRetryStarted.modelVersion, InferenceCompleted.modelVersion, InferenceFailed.modelVersion
+        createdAt: DateTime from InferenceTaskCreated.createdAt, InferenceCompleted.createdAt
+        attemptId: UUID? from InferenceAttemptStarted.attemptId, InferenceRetryStarted.attemptId, InferenceAccepted.attemptId, InferenceSubmissionUnknown.attemptId, InferenceCancellationUnknown.attemptId, InferenceProgressRecorded.attemptId, InferenceCompleted.attemptId, InferenceFailed.attemptId, InferenceCancellationRequested.attemptId, InferenceCancelled.attemptId, InferenceCancellationDenied.attemptId
+        attemptNo: Long? from InferenceAttemptStarted.attemptNo, InferenceRetryStarted.attemptNo, InferenceFailed.attemptNo
+        deadline: DateTime? from InferenceAttemptStarted.deadline, InferenceRetryStarted.deadline
+        progressPercent: Int? from InferenceRetryStarted.progressPercent, InferenceProgressRecorded.progressPercent
+        observedAt: DateTime? from InferenceRetryStarted.observedAt, InferenceProgressRecorded.observedAt
+        reasonCode: String? from InferenceRetryStarted.reasonCode, InferenceSubmissionUnknown.reasonCode, InferenceCancellationUnknown.reasonCode, InferenceFailed.reasonCode, InferenceCancellationDenied.reasonCode
+        state: InferenceTask.State query generated
+        capabilityId: UUID from InferenceTaskCreated.capabilityId, InferenceCompleted.capabilityId
+        revision: Long from InferenceTaskCreated.revision, InferenceAttemptStarted.revision, InferenceRetryStarted.revision, InferenceCompleted.revision
+        schemaDigest: String from InferenceTaskCreated.schemaDigest, InferenceCompleted.schemaDigest
+        maxAttempts: Long from InferenceTaskCreated.maxAttempts, InferenceAttemptStarted.maxAttempts, InferenceRetryStarted.maxAttempts, InferenceCompleted.maxAttempts, InferenceFailed.maxAttempts
+        inputDigest: String from InferenceTaskCreated.inputDigest, InferenceAttemptStarted.inputDigest, InferenceRetryStarted.inputDigest, InferenceCompleted.inputDigest
+        startedAt: DateTime? from InferenceAttemptStarted.startedAt, InferenceRetryStarted.startedAt
+        failedAt: DateTime? from InferenceRetryStarted.failedAt, InferenceFailed.failedAt
+        completedAt: DateTime? from InferenceCompleted.completedAt
+        cancelledAt: DateTime? from InferenceCancelled.cancelledAt
+        subscribe InferenceTaskCreated
+        subscribe InferenceAttemptStarted
+        subscribe InferenceRetryStarted
+        subscribe InferenceAccepted
+        subscribe InferenceSubmissionUnknown
+        subscribe InferenceCancellationUnknown
+        subscribe InferenceProgressRecorded
+        subscribe InferenceCompleted
+        subscribe InferenceFailed
+        subscribe CreatedInferenceCancelled
+        subscribe InferenceCancellationRequested
+        subscribe InferenceCancelled
+        subscribe InferenceCancellationDenied
+      }
+    }
+
+    slice InferenceAttemptHistory {
+      actor InferenceOperator
+      readmodel InferenceAttemptHistory[] {
+        access InferenceOwnerAccess
+        attemptId: UUID id from InferenceAttemptStarted.attemptId, InferenceRetryStarted.attemptId, InferenceAccepted.attemptId, InferenceSubmissionUnknown.attemptId, InferenceCancellationUnknown.attemptId, InferenceProgressRecorded.attemptId, InferenceCompleted.attemptId, InferenceFailed.attemptId, InferenceCancellationRequested.attemptId, InferenceCancelled.attemptId, InferenceCancellationDenied.attemptId
+        taskId: UUID query from InferenceAttemptStarted.taskId, InferenceRetryStarted.taskId, InferenceAccepted.taskId, InferenceSubmissionUnknown.taskId, InferenceCancellationUnknown.taskId, InferenceProgressRecorded.taskId, InferenceCompleted.taskId, InferenceFailed.taskId, InferenceCancellationRequested.taskId, InferenceCancelled.taskId, InferenceCancellationDenied.taskId
+        callerScope: UUID from InferenceAttemptStarted.callerScope, InferenceRetryStarted.callerScope, InferenceAccepted.callerScope, InferenceSubmissionUnknown.callerScope, InferenceCancellationUnknown.callerScope, InferenceProgressRecorded.callerScope, InferenceCompleted.callerScope, InferenceFailed.callerScope, InferenceCancellationRequested.callerScope, InferenceCancelled.callerScope, InferenceCancellationDenied.callerScope
+        attemptNo: Long from InferenceAttemptStarted.attemptNo, InferenceRetryStarted.attemptNo, InferenceFailed.attemptNo
+        startedAt: DateTime from InferenceAttemptStarted.startedAt, InferenceRetryStarted.startedAt
+        deadline: DateTime from InferenceAttemptStarted.deadline, InferenceRetryStarted.deadline
+        executionId: String? from InferenceRetryStarted.executionId, InferenceAccepted.executionId
+        reasonCode: String? from InferenceRetryStarted.reasonCode, InferenceSubmissionUnknown.reasonCode, InferenceCancellationUnknown.reasonCode, InferenceFailed.reasonCode, InferenceCancellationDenied.reasonCode
+        retryable: Boolean? from InferenceRetryStarted.retryable, InferenceFailed.retryable
+        failedAt: DateTime? from InferenceRetryStarted.failedAt, InferenceFailed.failedAt
+        completedAt: DateTime? from InferenceCompleted.completedAt
+        cancelledAt: DateTime? from InferenceCancelled.cancelledAt
+        progressPercent: Int? from InferenceRetryStarted.progressPercent, InferenceProgressRecorded.progressPercent
+        observedAt: DateTime? from InferenceRetryStarted.observedAt, InferenceProgressRecorded.observedAt
+        state: InferenceTask.State query generated
+        subscribe InferenceAttemptStarted
+        subscribe InferenceRetryStarted
+        subscribe InferenceAccepted
+        subscribe InferenceSubmissionUnknown
+        subscribe InferenceCancellationUnknown
+        subscribe InferenceProgressRecorded
+        subscribe InferenceCompleted
+        subscribe InferenceFailed
+        subscribe InferenceCancellationRequested
+        subscribe InferenceCancelled
+        subscribe InferenceCancellationDenied
+      }
+    }
+
+    slice InferenceResult {
+      actor InferenceCaller
+      readmodel InferenceResult[] {
+        access InferenceOwnerAccess
+        taskId: UUID id from InferenceCompleted.taskId
+        attemptId: UUID from InferenceCompleted.attemptId
+        callerScope: UUID from InferenceCompleted.callerScope
+        operation: String display from InferenceCompleted.operation
+        requestId: UUID query from InferenceCompleted.requestId
+        capabilityId: UUID from InferenceCompleted.capabilityId
+        bindingId: UUID from InferenceCompleted.bindingId
+        revision: Long from InferenceCompleted.revision
+        schemaDigest: String from InferenceCompleted.schemaDigest
+        modelVersion: String from InferenceCompleted.modelVersion
+        actualVersion: String from InferenceCompleted.actualVersion
+        outputJson: Text from InferenceCompleted.outputJson
+        outputDigest: String from InferenceCompleted.outputDigest
+        completedAt: DateTime from InferenceCompleted.completedAt
+        subscribe InferenceCompleted
+      }
+    }
+
+    slice InferenceObservationCatalog {
+      actor InferenceWorker
+      readmodel InferenceObservationCatalog[] {
+        access InferenceOwnerAccess
+        attemptId: UUID id from InferenceAttemptStarted.attemptId, InferenceRetryStarted.attemptId, InferenceAccepted.attemptId, InferenceSubmissionUnknown.attemptId, InferenceCancellationUnknown.attemptId, InferenceProgressRecorded.attemptId, InferenceCompleted.attemptId, InferenceFailed.attemptId, InferenceCancellationRequested.attemptId, InferenceCancelled.attemptId, InferenceCancellationDenied.attemptId
+        taskId: UUID query from InferenceAttemptStarted.taskId, InferenceRetryStarted.taskId, InferenceAccepted.taskId, InferenceSubmissionUnknown.taskId, InferenceCancellationUnknown.taskId, InferenceProgressRecorded.taskId, InferenceCompleted.taskId, InferenceFailed.taskId, InferenceCancellationRequested.taskId, InferenceCancelled.taskId, InferenceCancellationDenied.taskId
+        callerScope: UUID from InferenceAttemptStarted.callerScope, InferenceRetryStarted.callerScope, InferenceAccepted.callerScope, InferenceSubmissionUnknown.callerScope, InferenceCancellationUnknown.callerScope, InferenceProgressRecorded.callerScope, InferenceCompleted.callerScope, InferenceFailed.callerScope, InferenceCancellationRequested.callerScope, InferenceCancelled.callerScope, InferenceCancellationDenied.callerScope
+        executionId: String? from InferenceRetryStarted.executionId, InferenceAccepted.executionId
+        deadline: DateTime query from InferenceAttemptStarted.deadline, InferenceRetryStarted.deadline
+        observedAt: DateTime? from InferenceRetryStarted.observedAt, InferenceProgressRecorded.observedAt
+        state: InferenceTask.State query generated
+        subscribe InferenceAttemptStarted
+        subscribe InferenceRetryStarted
+        subscribe InferenceAccepted
+        subscribe InferenceSubmissionUnknown
+        subscribe InferenceCancellationUnknown
+        subscribe InferenceProgressRecorded
+        subscribe InferenceCompleted
+        subscribe InferenceFailed
+        subscribe InferenceCancellationRequested
+        subscribe InferenceCancelled
+        subscribe InferenceCancellationDenied
+      }
+    }
+
+    slice DispatchInference {
+      actor InferenceWorker
+      port
+      reactsTo InferenceAttemptStarted
+      reactsTo InferenceRetryStarted
+      automation DispatchInitialInference {
+        on InferenceAttemptStarted
+        emits DispatchInference
+      }
+      automation DispatchRetry {
+        on InferenceRetryStarted
+        emits DispatchInference
+      }
+      command DispatchInference {
+        taskId: UUID id from InferenceAttemptStarted.taskId, InferenceRetryStarted.taskId
+        attemptId: UUID from InferenceAttemptStarted.attemptId, InferenceRetryStarted.attemptId
+      }
+      event InferenceDispatchQueued {
+        taskId: UUID id
+        attemptId: UUID
+        queuedAt: DateTime portOutput
+      }
+      state Submitting
+      specification "DispatchInference contract" {
+        rule """Queue durable work once per attempt and action. Recheck the active attempt before sending. Replay must not dispatch."""
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          when DispatchInference { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then InferenceDispatchQueued
+        }
+      }
+      specification "DispatchInference state checks" {
+        expression {
+          assert DispatchInference.attemptId == InferenceTask.attemptId
+        }
+        scenario "Dispatch for obsolete attempt" {
+          given InferenceRetryStarted { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when DispatchInference { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Dispatch for obsolete attempt"
+        }
+      }
+    }
+
+    slice DispatchCancellation {
+      actor InferenceWorker
+      port
+      reactsTo InferenceCancellationRequested
+      automation QueueCancellation {
+        on InferenceCancellationRequested
+        emits DispatchCancellation
+      }
+      command DispatchCancellation {
+        taskId: UUID id from InferenceCancellationRequested.taskId
+        attemptId: UUID from InferenceCancellationRequested.attemptId
+      }
+      event InferenceCancellationQueued {
+        taskId: UUID id
+        attemptId: UUID
+        queuedAt: DateTime portOutput
+      }
+      state Cancelling
+      specification "DispatchCancellation contract" {
+        rule """Queue durable work once per attempt and action. Recheck the active attempt before sending. Replay must not dispatch."""
+        scenario "Success" {
+          given InferenceTaskCreated { modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 supportsCancellation = true }
+          given InferenceAttemptStarted { attemptId = "00000000-0000-4000-8000-000000000001" attemptNo = 1 modelVersion = "v1" maxAttempts = 3 timeoutSeconds = 60 }
+          given InferenceAccepted { attemptId = "00000000-0000-4000-8000-000000000001" executionId = "run-1" }
+          given InferenceCancellationRequested { attemptId = "00000000-0000-4000-8000-000000000001" }
+          when DispatchCancellation { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then InferenceCancellationQueued
+        }
+      }
+      specification "DispatchCancellation state checks" {
+        expression {
+          assert DispatchCancellation.attemptId == InferenceTask.attemptId
+        }
+        scenario "Cancellation for obsolete attempt" {
+          given InferenceCancellationRequested { attemptId = "00000000-0000-4000-8000-000000000002" }
+          when DispatchCancellation { attemptId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Cancellation for obsolete attempt"
+        }
+      }
+    }
+
+    slice ObserveDueInferences {
+      actor InferenceWorker
+      port
+      command ObserveDueInferences {
+        occurrenceId: UUID id
+      }
+      event InferenceScanQueued {
+        occurrenceId: UUID id
+        queuedAt: DateTime portOutput
+      }
+      specification "ObserveDueInferences contract" {
+        rule """Deduplicate the scheduled scan. Lease due attempts and reconcile unknown outcomes. Only scan active attempts under trusted worker authorization."""
+        scenario "Success" { when ObserveDueInferences then InferenceScanQueued }
+      }
+    }
+
+    concept InferenceCapability {
+      state Draft
+      state Enabled
+      state Disabled
+      slice DefineCapability
+      slice EnableCapability
+      slice DisableCapability
+      slice InferenceCapabilityCatalog
+    }
+
+    concept InferenceBinding {
+      state Draft
+      state Active
+      state Disabled
+      slice DefineBinding
+      slice ActivateBinding
+      slice DisableBinding
+      slice InferenceBindingCatalog
+    }
+
+    concept InferenceTask {
+      state Created
+      state Submitting
+      state Running
+      state SubmitUnknown
+      state CancelUnknown
+      state Completed
+      state Failed
+      state Cancelled
+      state Cancelling
+      slice CreateInferenceTask
+      slice StartInferenceAttempt
+      slice RetryInference
+      slice RecordAcceptance
+      slice MarkSubmissionUnknown
+      slice MarkCancellationUnknown
+      slice RecordInferenceProgress
+      slice CompleteInference
+      slice FailInference
+      slice CancelCreatedInference
+      slice CancelInference
+      slice ConfirmCancellation
+      slice RecordCancellationDenied
+      slice InferenceTaskList
+      slice InferenceTaskDetail
+      slice InferenceAttemptHistory
+      slice InferenceResult
+      slice InferenceObservationCatalog
+      slice DispatchInference
+      slice DispatchCancellation
+    }
+  }
+}

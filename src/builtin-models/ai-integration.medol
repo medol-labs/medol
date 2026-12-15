@@ -1,5 +1,7 @@
 domain AiIntegration {
   context AiIntegration {
     note "Shared execution protocol for explicitly bound AI ports. Business state and decisions remain in the calling context."
+    note "Optional ModelIntegration routes belong to the executing business deployment. Freeze the chosen route with invocationId before dispatch. Use Invoke for a model or Submit and Observe for an external agent."
+    risk "Never re-submit an unresolved invocation after a route change. Decode the original completion type and append the business effect only once."
   }
 }

@@ -47,6 +47,7 @@ import type {
 import { resolveTenantCapability } from './tenantCapability';
 import { reactionDiagnostics } from './reactionSemantics';
 import { resolveAgentAssistance } from './agentAssistance';
+import { resolveModelIntegration } from './modelIntegration';
 import { aiPortDiagnostics } from './aiPort';
 
 const builtinTypes = new Set([
@@ -127,6 +128,11 @@ export const validateSemanticModel = (ast: AstModel, model: EmModel): string[] =
   validateAccessPolicies(ast, model, diagnostics);
   diagnostics.push(...resolveTenantCapability(model).diagnostics);
   diagnostics.push(...aiPortDiagnostics(model));
+  try {
+    resolveModelIntegration(model);
+  } catch (error) {
+    diagnostics.push(error instanceof Error ? error.message : String(error));
+  }
   try {
     resolveAgentAssistance(model);
   } catch (error) {
@@ -343,6 +349,7 @@ const validateValueTypes = (symbols: ContextSymbols, diagnostics: string[]): voi
         if (!builtinTypes.has(field.type) && !symbols.valueTypes.has(field.type)) {
           diagnostics.push(`${scope}: value ${valueType.name} field ${field.name} has unknown type ${field.type}.`);
         }
+        if (field.mapping?.calculation) diagnostics.push(`${scope}: calculations require event fields.`);
         if (field.attributes.includes('id') || field.attributes.includes('generated')) {
           diagnostics.push(`${scope}: value ${valueType.name} field ${field.name} cannot declare identity or generated attributes.`);
         }
@@ -475,6 +482,33 @@ const validateElementFields = (
   if (element.kind === 'integration') return;
   validateDuplicateNames(element.fields.map((field) => field.name), 'field', `${element.kind} ${element.name}`, diagnostics);
   for (const field of element.fields) {
+    const calc = field.mapping?.calculation;
+    if (calc) {
+      const label = `${element.name}.${field.name}`;
+      if (element.kind !== 'event' || field.attributes.includes('portOutput') || field.mapping?.lookup ||
+          field.mapping?.rule || field.attributes.includes('id') || field.attributes.includes('generated')) {
+        diagnostics.push(`${label}: calculations require an event field without another supplier.`);
+      }
+      if (calc.kind === 'clear') {
+        if (field.cardinality !== 'Optional') diagnostics.push(`${label}: null requires an optional scalar field.`);
+      } else {
+        const value = calc.kind === 'constant' ? calc.value : calc.by;
+        if (!['Int', 'Long'].includes(field.type) || (field.cardinality ?? 'Single') !== 'Single' ||
+            !Number.isSafeInteger(value) || (field.type === 'Int' && (value < -2147483648 || value > 2147483647))) {
+          diagnostics.push(`${label}: arithmetic requires a required Int or Long and an in-range integer.`);
+        }
+        if (calc.kind === 'increment') {
+          const [owner, name, ...tail] = field.mapping!.sources[0].split('.');
+          const concept = symbols.context.concepts.find(c => c.name === owner);
+          const members = allSlices(symbols.context).filter(s => concept?.sliceIds.includes(s.id));
+          if (tail.length || !members.some(s => s.elements.includes(element) && !s.startsLifecycle)
+              || !members.some(s => s.elements.some(e => e !== element && e.kind === 'event'
+                && e.fields.some(f => f.name === name && f.type === field.type && (f.cardinality ?? 'Single') === 'Single')))) {
+            diagnostics.push(`${label}: increment requires existing same-type state from its own concept.`);
+          }
+        }
+      }
+    }
     if (!builtinTypes.has(field.type) && !symbols.valueTypes.has(field.type)) {
       diagnostics.push(`${element.kind} ${element.name}: field ${field.name} has unknown type ${field.type}.`);
     }
@@ -834,9 +868,7 @@ const scenarioOperandValue = (
   const matchingGiven = scenario.givens.find((given) => given.event?.$refText === owner);
   if (matchingGiven) return assignmentLiteral(matchingGiven.condition?.assignments ?? [], field);
 
-  const submitted = assignmentLiteral(scenario.when.condition?.assignments ?? [], field);
-  if (submitted.resolved) return submitted;
-  for (const given of scenario.givens) {
+  for (const given of [...scenario.givens].reverse()) {
     const existing = assignmentLiteral(given.condition?.assignments ?? [], field);
     if (existing.resolved) return existing;
   }

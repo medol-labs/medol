@@ -33,6 +33,7 @@ interface ConfigField {
 }
 
 interface ConfigFieldMapping {
+  calculation?: import('./model').EventCalculation;
   type: 'DIRECT' | 'DERIVED';
   from: string[];
   rule?: string;
@@ -349,6 +350,7 @@ const toConfigField = (field: CodegenField): ConfigField => ({
 const toConfigFieldMapping = (source: CodegenFieldSource): ConfigFieldMapping => ({
   type: source.kind === 'derived' ? 'DERIVED' : 'DIRECT',
   from: source.from,
+  ...(source.calculation ? { calculation: source.calculation } : {}),
   ...(source.rule ? { rule: source.rule } : {}),
   ...(source.lookup ? { lookup: source.lookup } : {})
 });

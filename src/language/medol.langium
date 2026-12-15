@@ -572,7 +572,10 @@ FieldSourceMapping:
 ;
 
 FieldDerivation:
-    'derived' ('from' sources+=FieldSource (',' sources+=FieldSource)*)? ('by' lookupKey=LookupKey)?
+    'derived' (
+        '=' (constant=NumberLiteral | clear=NullLiteral | previous=FieldSource '+' increment=NUMBER)
+        | ('from' sources+=FieldSource (',' sources+=FieldSource)*)? ('by' lookupKey=LookupKey)?
+    )
 ;
 
 FieldDetails:

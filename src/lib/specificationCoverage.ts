@@ -68,7 +68,7 @@ const resolveOperand = (
     const [, owner, fieldName] = field;
     const value = metadata.when === owner
       ? metadata[`example:${fieldName}`]
-      : givenValue(owner, fieldName, metadata) ?? metadata[`example:${fieldName}`];
+      : givenValue(owner, fieldName, metadata);
     return value === undefined
       ? { resolved: false }
       : { resolved: true, value: parseLiteral(value) };
@@ -85,7 +85,12 @@ const givenValue = (
     const match = /^given(\d+)$/.exec(key);
     if (match && value === owner) return metadata[`givenExample:${match[1]}:${field}`];
   }
-  return undefined;
+  // Concept fields reflect the most recent supplied value in the event history.
+  return Object.keys(metadata)
+    .filter(key => /^given\d+$/.test(key))
+    .sort((a, b) => Number(b.slice(5)) - Number(a.slice(5)))
+    .map(key => metadata[`givenExample:${key.slice(5)}:${field}`])
+    .find(value => value !== undefined);
 };
 
 const parseLiteral = (value: string): unknown => {

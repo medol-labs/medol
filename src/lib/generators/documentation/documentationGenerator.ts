@@ -333,6 +333,7 @@ const toDocumentationField = (field: EmField): DocumentationField => ({
         mapping: {
           kind: field.mapping.kind,
           sources: field.mapping.sources,
+          ...(field.mapping.calculation ? {calculation: field.mapping.calculation} : {}),
           ...(field.mapping.rule ? { rule: field.mapping.rule } : {})
         }
       }

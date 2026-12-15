@@ -1,0 +1,441 @@
+domain ModelIntegration {
+  access policy ModelDirectoryAccess {}
+  default access ModelDirectoryAccess
+
+  context ModelIntegration {
+    enum ModelAction {
+      Invoke
+      Submit
+      Observe
+      Cancel
+      Health
+    }
+
+    enum ModelHttpMethod {
+      GET
+      POST
+    }
+
+    enum ModelHealthStatus {
+      Unknown
+      Healthy
+      Unhealthy
+    }
+
+    value ModelEndpoint {
+      action: ModelAction
+      method: ModelHttpMethod
+      path: String
+      requestTimeoutSeconds: Long
+    }
+
+    value ModelRouteSnapshot {
+      serviceRevisionId: UUID
+      modelRevisionId: UUID
+      routeDigest: String
+      modelVersion: String
+      adapterKey: String
+      supportedActions: ModelAction[]
+      supportsLookupByCallId: Boolean
+      idempotentSubmit: Boolean
+      reportsActualVersion: Boolean
+      submissionAction: ModelAction
+    }
+
+    note "The directory owns immutable transport revisions. AI instructions, business output types, inference schemas and execution policies belong to callers."
+    risk "Allow only authorized destinations and credential references. Never record credential values. Emergency revocation overrides historical routes."
+    risk "Retirement blocks new bindings and calls. Keep frozen revisions for recovery. Never dispatch a request during replay."
+
+    slice DefineModelServiceRevision {
+      actor ModelAdministrator
+      port
+      startsLifecycle
+      command DefineModelServiceRevision {
+        serviceRevisionId: UUID id generated technical
+        serviceKey: String
+        serviceRevision: Long
+        serviceName: String
+        adapterKey: String
+        baseUrl: String
+        credentialRef: String?
+        endpoints: ModelEndpoint[]
+      }
+      event ModelServiceRevisionDefined {
+        serviceRevisionId: UUID id
+        serviceKey: String
+        serviceRevision: Long
+        serviceName: String
+        adapterKey: String
+        baseUrl: String
+        credentialRef: String?
+        endpoints: ModelEndpoint[]
+        configDigest: String portOutput
+      }
+      state Draft
+      specification "DefineModelServiceRevision contract" {
+        rule """Validate the versioned adapter, allowed destination, credential scope and unique action paths. Require positive timeouts. Resolve credentials only when calling. Digest non-secret configuration in canonical order."""
+        expression {
+          unique (ModelServiceRevision.serviceKey, ModelServiceRevision.serviceRevision)
+          assert DefineModelServiceRevision.serviceRevision > 0
+          assert DefineModelServiceRevision.serviceKey != ""
+          assert DefineModelServiceRevision.serviceName != ""
+          assert DefineModelServiceRevision.adapterKey != ""
+          assert DefineModelServiceRevision.baseUrl != ""
+        }
+        scenario "Valid revision" {
+          when DefineModelServiceRevision { serviceKey = "demo" serviceRevision = 1 serviceName = "Demo" adapterKey = "medol-http-v1" baseUrl = "https://models.example.org" }
+          then ModelServiceRevisionDefined
+        }
+        scenario "Empty serviceKey" {
+          when DefineModelServiceRevision { serviceKey = "" }
+          then reject "Empty serviceKey"
+        }
+        scenario "Empty serviceName" {
+          when DefineModelServiceRevision { serviceName = "" }
+          then reject "Empty serviceName"
+        }
+        scenario "Empty adapterKey" {
+          when DefineModelServiceRevision { adapterKey = "" }
+          then reject "Empty adapterKey"
+        }
+        scenario "Empty baseUrl" {
+          when DefineModelServiceRevision { baseUrl = "" }
+          then reject "Empty baseUrl"
+        }
+        scenario "Nonpositive revision" {
+          when DefineModelServiceRevision { serviceRevision = 0 }
+          then reject "Invalid revision"
+        }
+        scenario "Duplicate revision" {
+          given ModelServiceRevisionDefined { serviceKey = "demo" serviceRevision = 1 }
+          when DefineModelServiceRevision { serviceKey = "demo" serviceRevision = 1 }
+          then reject "Duplicate revision"
+        }
+      }
+      specification "DefineModelServiceRevision validation" {
+        rule """Enforce the adapter contract before appending the definition."""
+        scenario "Invalid configuration" {
+          when DefineModelServiceRevision { baseUrl = "invalid" }
+          then reject "Invalid endpoint or credential reference"
+        }
+      }
+    }
+
+    slice PublishModelServiceRevision {
+      actor ModelAdministrator
+      reactsTo ModelServiceRevisionDefined
+      command PublishModelServiceRevision {
+        serviceRevisionId: UUID id from ModelServiceCatalog.serviceRevisionId
+      }
+      event ModelServiceRevisionPublished {
+        serviceRevisionId: UUID id from ModelServiceRevisionDefined.serviceRevisionId
+        serviceKey: String from ModelServiceRevisionDefined.serviceKey
+        serviceRevision: Long from ModelServiceRevisionDefined.serviceRevision
+        serviceName: String from ModelServiceRevisionDefined.serviceName
+        adapterKey: String from ModelServiceRevisionDefined.adapterKey
+        baseUrl: String from ModelServiceRevisionDefined.baseUrl
+        credentialRef: String? from ModelServiceRevisionDefined.credentialRef
+        endpoints: ModelEndpoint[] from ModelServiceRevisionDefined.endpoints
+        configDigest: String from ModelServiceRevisionDefined.configDigest
+      }
+      state Published
+      specification "PublishModelServiceRevision contract" {
+        rule """Recheck deployment policy, adapter and digest before publishing."""
+        scenario "Success" {
+          given ModelServiceRevisionDefined
+          when PublishModelServiceRevision
+          then ModelServiceRevisionPublished
+        }
+      }
+    }
+
+    slice RetireModelServiceRevision {
+      actor ModelAdministrator
+      reactsTo ModelServiceRevisionPublished
+      command RetireModelServiceRevision {
+        serviceRevisionId: UUID id from ModelServiceCatalog.serviceRevisionId
+      }
+      event ModelServiceRevisionRetired {
+        serviceRevisionId: UUID id from ModelServiceRevisionDefined.serviceRevisionId
+        serviceKey: String from ModelServiceRevisionDefined.serviceKey
+        serviceRevision: Long from ModelServiceRevisionDefined.serviceRevision
+        serviceName: String from ModelServiceRevisionDefined.serviceName
+        adapterKey: String from ModelServiceRevisionDefined.adapterKey
+        baseUrl: String from ModelServiceRevisionDefined.baseUrl
+        credentialRef: String? from ModelServiceRevisionDefined.credentialRef
+        endpoints: ModelEndpoint[] from ModelServiceRevisionDefined.endpoints
+        configDigest: String from ModelServiceRevisionDefined.configDigest
+      }
+      state Retired
+      specification "RetireModelServiceRevision contract" {
+        rule """Block new use immediately. Keep the immutable revision available to frozen calls."""
+        scenario "Success" {
+          given ModelServiceRevisionDefined
+          given ModelServiceRevisionPublished
+          when RetireModelServiceRevision
+          then ModelServiceRevisionRetired
+        }
+      }
+    }
+
+    slice ModelServiceCatalog {
+      actor ModelAdministrator
+      readmodel ModelServiceCatalog[] {
+        serviceRevisionId: UUID id from ModelServiceRevisionDefined.serviceRevisionId, ModelServiceRevisionPublished.serviceRevisionId, ModelServiceRevisionRetired.serviceRevisionId
+        serviceKey: String display query from ModelServiceRevisionDefined.serviceKey, ModelServiceRevisionPublished.serviceKey, ModelServiceRevisionRetired.serviceKey
+        serviceRevision: Long from ModelServiceRevisionDefined.serviceRevision, ModelServiceRevisionPublished.serviceRevision, ModelServiceRevisionRetired.serviceRevision
+        serviceName: String from ModelServiceRevisionDefined.serviceName, ModelServiceRevisionPublished.serviceName, ModelServiceRevisionRetired.serviceName
+        adapterKey: String query from ModelServiceRevisionDefined.adapterKey, ModelServiceRevisionPublished.adapterKey, ModelServiceRevisionRetired.adapterKey
+        baseUrl: String from ModelServiceRevisionDefined.baseUrl, ModelServiceRevisionPublished.baseUrl, ModelServiceRevisionRetired.baseUrl
+        configDigest: String from ModelServiceRevisionDefined.configDigest, ModelServiceRevisionPublished.configDigest, ModelServiceRevisionRetired.configDigest
+        state: ModelServiceRevision.State query generated
+        subscribe ModelServiceRevisionDefined
+        subscribe ModelServiceRevisionPublished
+        subscribe ModelServiceRevisionRetired
+        eligible for PublishModelServiceRevision when { ModelServiceRevision.state == Draft }
+        eligible for RetireModelServiceRevision when { ModelServiceRevision.state == Published }
+        eligible for DefineRemoteModelRevision when { ModelServiceRevision.state == Published }
+        eligible for CheckModelServiceHealth when { ModelServiceRevision.state == Published }
+      }
+    }
+
+    slice DefineRemoteModelRevision {
+      actor ModelAdministrator
+      port
+      startsLifecycle
+      command DefineRemoteModelRevision {
+        modelRevisionId: UUID id generated technical
+        modelKey: String
+        revision: Long
+        serviceRevisionId: UUID from ModelServiceCatalog.serviceRevisionId
+        remoteModelName: String
+        modelVersion: String
+        supportedActions: ModelAction[]
+        supportsLookupByCallId: Boolean
+        idempotentSubmit: Boolean
+        reportsActualVersion: Boolean
+        endpointOverrides: ModelEndpoint[]
+      }
+      event RemoteModelRevisionDefined {
+        modelRevisionId: UUID id
+        modelKey: String
+        revision: Long
+        serviceRevisionId: UUID
+        remoteModelName: String
+        modelVersion: String
+        supportedActions: ModelAction[]
+        supportsLookupByCallId: Boolean
+        idempotentSubmit: Boolean
+        reportsActualVersion: Boolean
+        endpointOverrides: ModelEndpoint[]
+        serviceKey: String portOutput
+        serviceRevision: Long portOutput
+        adapterKey: String portOutput
+        configDigest: String portOutput
+        routeDigest: String portOutput
+      }
+      state Draft
+      specification "DefineRemoteModelRevision contract" {
+        rule """Resolve the published service revision from authoritative state. Merge overrides by action. Require Invoke or Submit. Verify declared actions, lookup, version evidence and idempotency against the adapter. Digest the resolved non-secret route."""
+        expression {
+          unique (RemoteModelRevision.modelKey, RemoteModelRevision.revision)
+          assert DefineRemoteModelRevision.revision > 0
+          assert DefineRemoteModelRevision.modelKey != ""
+          assert DefineRemoteModelRevision.remoteModelName != ""
+          assert DefineRemoteModelRevision.modelVersion != ""
+        }
+        scenario "Valid revision" {
+          when DefineRemoteModelRevision { modelKey = "demo" revision = 1 remoteModelName = "demo" modelVersion = "v1" }
+          then RemoteModelRevisionDefined
+        }
+        scenario "Empty modelKey" {
+          when DefineRemoteModelRevision { modelKey = "" }
+          then reject "Empty modelKey"
+        }
+        scenario "Empty remoteModelName" {
+          when DefineRemoteModelRevision { remoteModelName = "" }
+          then reject "Empty remoteModelName"
+        }
+        scenario "Empty modelVersion" {
+          when DefineRemoteModelRevision { modelVersion = "" }
+          then reject "Empty modelVersion"
+        }
+        scenario "Nonpositive revision" {
+          when DefineRemoteModelRevision { revision = 0 }
+          then reject "Invalid revision"
+        }
+        scenario "Duplicate revision" {
+          given RemoteModelRevisionDefined { modelKey = "demo" revision = 1 }
+          when DefineRemoteModelRevision { modelKey = "demo" revision = 1 }
+          then reject "Duplicate revision"
+        }
+      }
+      specification "DefineRemoteModelRevision validation" {
+        rule """Enforce the adapter contract before appending the definition."""
+        scenario "Invalid configuration" {
+          given ModelServiceRevisionRetired
+          when DefineRemoteModelRevision
+          then reject "Unpublished service or unsupported action"
+        }
+      }
+    }
+
+    slice PublishRemoteModelRevision {
+      actor ModelAdministrator
+      reactsTo RemoteModelRevisionDefined
+      command PublishRemoteModelRevision {
+        modelRevisionId: UUID id from RemoteModelCatalog.modelRevisionId
+      }
+      event RemoteModelRevisionPublished {
+        modelRevisionId: UUID id from RemoteModelRevisionDefined.modelRevisionId
+        modelKey: String from RemoteModelRevisionDefined.modelKey
+        revision: Long from RemoteModelRevisionDefined.revision
+        serviceRevisionId: UUID from RemoteModelRevisionDefined.serviceRevisionId
+        remoteModelName: String from RemoteModelRevisionDefined.remoteModelName
+        modelVersion: String from RemoteModelRevisionDefined.modelVersion
+        supportedActions: ModelAction[] from RemoteModelRevisionDefined.supportedActions
+        supportsLookupByCallId: Boolean from RemoteModelRevisionDefined.supportsLookupByCallId
+        idempotentSubmit: Boolean from RemoteModelRevisionDefined.idempotentSubmit
+        reportsActualVersion: Boolean from RemoteModelRevisionDefined.reportsActualVersion
+        endpointOverrides: ModelEndpoint[] from RemoteModelRevisionDefined.endpointOverrides
+        serviceKey: String from RemoteModelRevisionDefined.serviceKey
+        serviceRevision: Long from RemoteModelRevisionDefined.serviceRevision
+        adapterKey: String from RemoteModelRevisionDefined.adapterKey
+        configDigest: String from RemoteModelRevisionDefined.configDigest
+        routeDigest: String from RemoteModelRevisionDefined.routeDigest
+      }
+      state Published
+      specification "PublishRemoteModelRevision contract" {
+        rule """Recheck the service revision is still published and the route digest matches. Serialize publication against service retirement."""
+        scenario "Success" {
+          given RemoteModelRevisionDefined
+          when PublishRemoteModelRevision
+          then RemoteModelRevisionPublished
+        }
+      }
+    }
+
+    slice RetireRemoteModelRevision {
+      actor ModelAdministrator
+      reactsTo RemoteModelRevisionPublished
+      command RetireRemoteModelRevision {
+        modelRevisionId: UUID id from RemoteModelCatalog.modelRevisionId
+      }
+      event RemoteModelRevisionRetired {
+        modelRevisionId: UUID id from RemoteModelRevisionDefined.modelRevisionId
+        modelKey: String from RemoteModelRevisionDefined.modelKey
+        revision: Long from RemoteModelRevisionDefined.revision
+        serviceRevisionId: UUID from RemoteModelRevisionDefined.serviceRevisionId
+        remoteModelName: String from RemoteModelRevisionDefined.remoteModelName
+        modelVersion: String from RemoteModelRevisionDefined.modelVersion
+        supportedActions: ModelAction[] from RemoteModelRevisionDefined.supportedActions
+        supportsLookupByCallId: Boolean from RemoteModelRevisionDefined.supportsLookupByCallId
+        idempotentSubmit: Boolean from RemoteModelRevisionDefined.idempotentSubmit
+        reportsActualVersion: Boolean from RemoteModelRevisionDefined.reportsActualVersion
+        endpointOverrides: ModelEndpoint[] from RemoteModelRevisionDefined.endpointOverrides
+        serviceKey: String from RemoteModelRevisionDefined.serviceKey
+        serviceRevision: Long from RemoteModelRevisionDefined.serviceRevision
+        adapterKey: String from RemoteModelRevisionDefined.adapterKey
+        configDigest: String from RemoteModelRevisionDefined.configDigest
+        routeDigest: String from RemoteModelRevisionDefined.routeDigest
+      }
+      state Retired
+      specification "RetireRemoteModelRevision contract" {
+        rule """Block new use immediately. Keep the immutable revision available to frozen calls."""
+        scenario "Success" {
+          given RemoteModelRevisionDefined
+          given RemoteModelRevisionPublished
+          when RetireRemoteModelRevision
+          then RemoteModelRevisionRetired
+        }
+      }
+    }
+
+    slice RemoteModelCatalog {
+      actor ModelAdministrator
+      readmodel RemoteModelCatalog[] {
+        modelRevisionId: UUID id from RemoteModelRevisionDefined.modelRevisionId, RemoteModelRevisionPublished.modelRevisionId, RemoteModelRevisionRetired.modelRevisionId
+        modelKey: String display query from RemoteModelRevisionDefined.modelKey, RemoteModelRevisionPublished.modelKey, RemoteModelRevisionRetired.modelKey
+        revision: Long from RemoteModelRevisionDefined.revision, RemoteModelRevisionPublished.revision, RemoteModelRevisionRetired.revision
+        serviceRevisionId: UUID query from RemoteModelRevisionDefined.serviceRevisionId, RemoteModelRevisionPublished.serviceRevisionId, RemoteModelRevisionRetired.serviceRevisionId
+        remoteModelName: String from RemoteModelRevisionDefined.remoteModelName, RemoteModelRevisionPublished.remoteModelName, RemoteModelRevisionRetired.remoteModelName
+        modelVersion: String query from RemoteModelRevisionDefined.modelVersion, RemoteModelRevisionPublished.modelVersion, RemoteModelRevisionRetired.modelVersion
+        supportedActions: ModelAction[] from RemoteModelRevisionDefined.supportedActions, RemoteModelRevisionPublished.supportedActions, RemoteModelRevisionRetired.supportedActions
+        supportsLookupByCallId: Boolean from RemoteModelRevisionDefined.supportsLookupByCallId, RemoteModelRevisionPublished.supportsLookupByCallId, RemoteModelRevisionRetired.supportsLookupByCallId
+        idempotentSubmit: Boolean from RemoteModelRevisionDefined.idempotentSubmit, RemoteModelRevisionPublished.idempotentSubmit, RemoteModelRevisionRetired.idempotentSubmit
+        reportsActualVersion: Boolean from RemoteModelRevisionDefined.reportsActualVersion, RemoteModelRevisionPublished.reportsActualVersion, RemoteModelRevisionRetired.reportsActualVersion
+        serviceKey: String query from RemoteModelRevisionDefined.serviceKey, RemoteModelRevisionPublished.serviceKey, RemoteModelRevisionRetired.serviceKey
+        serviceRevision: Long from RemoteModelRevisionDefined.serviceRevision, RemoteModelRevisionPublished.serviceRevision, RemoteModelRevisionRetired.serviceRevision
+        adapterKey: String query from RemoteModelRevisionDefined.adapterKey, RemoteModelRevisionPublished.adapterKey, RemoteModelRevisionRetired.adapterKey
+        configDigest: String from RemoteModelRevisionDefined.configDigest, RemoteModelRevisionPublished.configDigest, RemoteModelRevisionRetired.configDigest
+        routeDigest: String from RemoteModelRevisionDefined.routeDigest, RemoteModelRevisionPublished.routeDigest, RemoteModelRevisionRetired.routeDigest
+        state: RemoteModelRevision.State query generated
+        subscribe RemoteModelRevisionDefined
+        subscribe RemoteModelRevisionPublished
+        subscribe RemoteModelRevisionRetired
+        eligible for PublishRemoteModelRevision when { RemoteModelRevision.state == Draft }
+        eligible for RetireRemoteModelRevision when { RemoteModelRevision.state == Published }
+      }
+    }
+
+    slice CheckModelServiceHealth {
+      actor ModelOperator
+      port
+      reactsTo ModelServiceRevisionPublished
+      command CheckModelServiceHealth {
+        serviceRevisionId: UUID id from ModelServiceCatalog.serviceRevisionId
+      }
+      event ModelServiceHealthChecked {
+        serviceRevisionId: UUID id
+        status: ModelHealthStatus portOutput
+        checkedAt: DateTime portOutput
+        latencyMs: Long portOutput
+        reasonCode: String? portOutput
+      }
+      specification "Check service health" {
+        rule """Only probe a published service using its Health action. Return Unknown without network access if absent. Record a sanitized code and never change publication state."""
+        scenario "Probe recorded" {
+          given ModelServiceRevisionDefined
+          given ModelServiceRevisionPublished
+          when CheckModelServiceHealth
+          then ModelServiceHealthChecked
+        }
+      }
+    }
+
+    note "Keep the newest observation by checkedAt. Never trigger a remote probe from a projection."
+    slice ModelServiceHealth {
+      actor ModelOperator
+      readmodel ModelServiceHealth[] {
+        serviceRevisionId: UUID id from ModelServiceHealthChecked.serviceRevisionId
+        status: ModelHealthStatus query from ModelServiceHealthChecked.status
+        checkedAt: DateTime from ModelServiceHealthChecked.checkedAt
+        latencyMs: Long from ModelServiceHealthChecked.latencyMs
+        reasonCode: String? from ModelServiceHealthChecked.reasonCode
+        subscribe ModelServiceHealthChecked
+      }
+    }
+
+    concept ModelServiceRevision {
+      state Draft
+      state Published
+      state Retired
+      slice DefineModelServiceRevision
+      slice PublishModelServiceRevision
+      slice RetireModelServiceRevision
+      slice ModelServiceCatalog
+      slice CheckModelServiceHealth
+      slice ModelServiceHealth
+    }
+
+    concept RemoteModelRevision {
+      state Draft
+      state Published
+      state Retired
+      slice DefineRemoteModelRevision
+      slice PublishRemoteModelRevision
+      slice RetireRemoteModelRevision
+      slice RemoteModelCatalog
+    }
+  }
+}

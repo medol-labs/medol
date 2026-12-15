@@ -84,6 +84,7 @@ export interface DocumentationField {
   attributes: string[];
   example?: string;
   mapping?: {
+    calculation?: import('../../model').EventCalculation;
     kind: 'from' | 'derived';
     sources: string[];
     rule?: string;

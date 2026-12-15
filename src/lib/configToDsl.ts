@@ -23,6 +23,7 @@ interface ConfigField {
 }
 
 interface ConfigFieldMapping {
+  calculation?: import('./model').EventCalculation;
   type?: 'DIRECT' | 'DERIVED';
   from?: string[];
   rule?: string;
@@ -697,6 +698,12 @@ const formatMapping = (field: ConfigField): { inline: string; details?: string }
   const sources = mapping.from ?? [];
   if (mapping.type !== 'DERIVED') {
     return { inline: sources.length ? ` from ${formatSources(sources)}` : '' };
+  }
+  const calc = mapping.calculation;
+  if (calc) {
+    const value = calc.kind === 'clear' ? 'null' : calc.kind === 'constant' ? calc.value
+      : `${formatSources(sources)} + ${calc.by}`;
+    return { inline: ` derived = ${value}` };
   }
   if (!mapping.rule && !mapping.lookup) {
     return { inline: sources.length ? ` derived from ${formatSources(sources)}` : ' derived' };

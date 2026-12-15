@@ -143,7 +143,8 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
       if (field.mapping) {
         node.origin = field.mapping.kind === 'derived' ? 'derived' : 'mapping';
         node.reason = field.mapping.rule ?? (field.mapping.lookup ? 'Declared lookup; runtime lookup behavior is not verified.' : 'Explicit field mapping.');
-        if (!field.mapping.sources.length) {
+        if (field.mapping.calculation) node.reason = 'Explicit event calculation: ' + field.mapping.calculation.kind;
+        if (!field.mapping.sources.length && !field.mapping.calculation) {
           addDiagnostic(node, 'source-missing', 'warning', 'Derivation has no structured source; a prose rule is not an executable dependency.');
         }
         for (const path of field.mapping.sources) {
@@ -169,7 +170,7 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
             addDiagnostic(node, 'source-unresolved', 'error', `Source ${path} does not resolve to a declared field.`);
           } else {
             link(resolved.ids, resolved.state ? 'inferred' : 'declared', path);
-            if (resolved.state) addDiagnostic(node, 'state-history', 'warning', `Source ${path} references state history; current-state availability and merge behavior require review.`);
+            if (resolved.state && !field.mapping.calculation) addDiagnostic(node, 'state-history', 'warning', `Source ${path} references state history; current-state availability and merge behavior require review.`);
           }
         }
       } else if (element.kind === 'event' && context.name === 'Scheduling' && model.capabilityImports?.some(i => i.name === 'Scheduling')) {

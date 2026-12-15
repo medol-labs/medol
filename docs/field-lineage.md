@@ -69,3 +69,22 @@ code, field identity and source location.
 
 These checks do not execute commands, ports, business rules or generated code.
 There is no new MEDOL syntax and no application-specific generation policy.
+
+## Event calculations
+
+MEDOL exports a typed `source.calculation` for the following event fields.
+Axon5 evaluates these in the decision, including decisions that consume a port
+result. A free-form `rule` remains documentation.
+
+```text
+count: Long derived = 1
+count: Long derived = Batch.count + 1
+errorMessage: String? derived = null
+```
+
+Integer literals and increments require a required Int or Long field and a
+safe integer within the field's range. The source of an increment must be a
+field of the same type on the owning concept, initialized by an earlier event.
+The generated decision requires that value and uses checked addition.
+Explicit null clears an optional scalar in the event and subscribed projections.
+Ordinary optional values still preserve prior projection values by default.
