@@ -230,11 +230,11 @@ test('streaming contract resolves real binding fields, route limits, modes and s
   assert.equal(binding.entry, 'DefineIntegratedStreamingBinding');
   const define = m.slices.find(s => s.context === binding.context && s.commands.some(c => c.name === binding.command))!;
   assert.equal(define.events[0].name, binding.event);
-  assert.deepEqual(binding.snapshotEvents, [binding.event, 'StreamingBindingActivated', 'StreamingBindingDisabled', 'StreamingInferenceSessionCreated']);
+  assert.deepEqual(binding.snapshotEvents, [binding.event, 'StreamingBindingActivated', 'StreamingBindingDisabled', 'StreamingBindingSwitched', 'StreamingBindingRetired', 'StreamingBindingRevoked', 'StreamingInferenceSessionCreated']);
   for (const event of binding.snapshotEvents) {
     assert(m.slices.some(s => s.context === binding.context && s.events.some(e => e.name === event)));
   }
-  assert.deepEqual(define.events[0].fields.filter(f => f.portOutput).map(f => f.name), binding.fromCapability);
+  assert.deepEqual(define.events[0].fields.filter(f => f.portOutput).map(f => f.name), [...binding.fromCapability, ...binding.routeOutputs]);
   assert.deepEqual([...binding.inputs.filter(k => k !== 'modelRevisionId'), ...binding.fromRoute].sort(),
     define.commands[0].fields.filter(f => !f.generated).map(f => f.name).sort());
   assert.equal(binding.snapshotType, 'ModelStreamingRouteSnapshot');
@@ -274,10 +274,10 @@ test('streaming declarations reject missing, spoofed, remote or malformed provid
 test('streaming catalogs preserve immutable snapshots and independent lifecycles without a directory', () => {
   const m = build(streaming);
   assert.equal(m.modelIntegration, undefined);
-  assert.equal(m.slices.length, 38);
+  assert.equal(m.slices.length, 41);
   for (const [concept, paths, events] of [
     ['StreamingCapability', ['->Draft','Draft->Enabled','Disabled->Enabled','Enabled->Disabled'], ['Defined','Enabled','Disabled']],
-    ['StreamingBinding', ['->Draft','Draft->Active','Active->Disabled'], ['Defined','Activated','Disabled']]
+    ['StreamingBinding', ['->Draft','Draft->Active','Active->Disabled','Active->Retired','Active->Retired','Active->Revoked','Disabled->Revoked','Retired->Revoked'], ['Defined','Activated','Disabled','Switched','Retired','Revoked']]
   ] as const) {
     const transitions = m.transitions.filter(t => t.owner.name === concept && t.to);
     assert.deepEqual(transitions.flatMap(t => (t.fromStates ?? [t.from ?? '']).map(from => from + '->' + t.to)).sort(), [...paths].sort());
@@ -285,18 +285,18 @@ test('streaming catalogs preserve immutable snapshots and independent lifecycles
     const catalog = m.slices.flatMap(s => s.readmodels).find(r => r.name === concept + 'Catalog')!;
     const shape = snapshots[0].fields.map(f => [f.name, f.type]);
     for (const e of snapshots.slice(1)) {
-      assert.deepEqual(e.fields.map(f => [f.name, f.type]), shape);
-      for (const f of e.fields) assert.deepEqual(f.source?.from, [concept + 'Defined.' + f.name]);
+      assert.deepEqual(e.fields.filter(f => f.name !== 'replacementBindingId').map(f => [f.name, f.type]), shape);
+      for (const f of e.fields.filter(f => f.name !== 'replacementBindingId')) assert.deepEqual(f.source?.from, [concept + 'Defined.' + f.name]);
     }
-    assert.deepEqual(catalog.fields.filter(f => f.name !== 'state').map(f => [f.name, f.type]), shape);
-    for (const f of catalog.fields.filter(f => f.name !== 'state')) {
+    assert.deepEqual(catalog.fields.filter(f => f.name !== 'state' && f.name !== 'replacementBindingId').map(f => [f.name, f.type]), shape);
+    for (const f of catalog.fields.filter(f => f.name !== 'state' && f.name !== 'replacementBindingId')) {
       assert.deepEqual(f.source?.from, snapshots.map(e => e.name + '.' + f.name));
     }
   }
   const definition = m.slices.find(s => s.name === 'DefineStreamingCapability')!;
   assert.deepEqual(definition.events[0].fields.filter(f => f.portOutput).map(f => f.name), ['schemaDigest']);
   assert.deepEqual(definition.commands[0].fields.filter(f => !f.generated).map(f => f.name),
-    ['operation','inputSchema','outputSchema','inputFormat','outputFormat','processingMode','correlationMode','allowsFrameSkipping']);
+    ['operation','inputSchema','outputSchema','inputFormat','outputFormat','processingMode','correlationMode','allowsFrameSkipping','continuity','allowsRestart','allowsResume']);
   assert.deepEqual(m.slices.find(s => s.name === 'DefineStreamingBinding')!.commands[0].fields
     .find(f => f.name === 'capabilityId')?.source?.from, ['StreamingCapabilityCatalog.capabilityId']);
 });
@@ -364,5 +364,55 @@ test('stream allocations fence workers, preserve lease revisions and isolate own
     assert.equal(view.accessPolicy,'StreamingOwnerAccess');
     assert.equal(view.fields.find(f => f.name === field)?.type,type);
     assert(view.fields.some(f => f.name === 'callerScope'));
+  }
+});
+
+test('stream supervision pins source, execution, route, recovery and server time across exports', () => {
+  for (const source of [streaming, [directory, streaming].join('\n')]) {
+    const model = build(source);
+    const slice = (name: string) => model.slices.find(s => s.name === name)!;
+    const creation = slice('CreateStreamingInferenceSession').events[0].fields;
+    for (const name of ['sourceIdentity','routeDigest','streamPolicy']) {
+      assert(creation.find(f => f.name === name)?.portOutput);
+    }
+    for (const cmd of ['ConfirmSessionReady','ConfirmStreamingSessionStarted','ConfirmStreamingSessionPaused',
+      'ConfirmStreamingSessionResumed','BeginStreamReconnection','ConfirmStreamReconnected','ConfirmStreamingSessionStopped']) {
+      const {commands,events} = slice(cmd);
+      assert(commands[0].fields.find(f => f.name === 'stateEnteredAt')?.generated);
+      for (const item of [commands[0],events[0]]) {
+        assert.equal(item.fields.find(f => f.name === 'execution')?.type,'StreamExecutionIdentity');
+        assert.equal(item.fields.some(f => f.type === 'StreamExecutionEvidence'),
+          ['ConfirmStreamingSessionStarted','ConfirmStreamingSessionResumed','ConfirmStreamReconnected'].includes(cmd));
+      }
+    }
+    const type = (name: string) => model.valueTypes.find(t => t.name === name)!;
+    assert.deepEqual(type('StreamRecoveryMode').values,['RESTART','RESUME','FAIL']);
+    assert.equal(type('StreamTimeoutPolicy').fields.length,7);
+    assert(type('StreamCheckpoint').fields.some(f => f.type === 'StreamRecoveryCheckpoint' && f.optional));
+    const detail = slice('StreamingSessionDetail').readmodels[0];
+    assert.equal(detail.fields.find(f => f.name === 'stateEnteredAt')?.source?.from?.length,15);
+  }
+});
+
+test('resource requests carry the pinned scope and telemetry uses independent server clocks', () => {
+  const m = build([directory, streaming].join('\n'));
+  const slice = (name: string) => m.slices.find(s => s.name === name)!;
+  for (const name of ['capacityScope','resources']) {
+    assert(slice('CreateStreamingInferenceSession').events[0].fields.find(f => f.name === name)?.portOutput);
+    assert.deepEqual(slice('RequestSessionAllocation').events[0].fields.find(f => f.name === name)?.source?.from,
+      ['StreamingInferenceSessionCreated.' + name]);
+    assert.deepEqual(slice('RequestStreamAllocation').commands[0].fields.find(f => f.name === name)?.source?.from,
+      ['SessionAllocationRequested.' + name]);
+    assert.deepEqual(slice('StreamAllocationStatus').readmodels[0].fields.find(f => f.name === name)?.source?.from,
+      ['StreamAllocationRequested.' + name]);
+  }
+  assert.equal(slice('GrantStreamAllocation').events[0].fields.find(f => f.name === 'grant')?.type,'StreamResourceGrant');
+  assert.deepEqual(slice('StreamingBindingCatalog').readmodels[0].fields.find(f => f.name === 'replacementBindingId')?.source?.from,
+    ['StreamingBindingSwitched.replacementBindingId']);
+  assert.deepEqual(m.valueTypes.find(t => t.name === 'StreamContinuityRequirement')?.values,
+    ['INDEPENDENT','GAP_TOLERANT','CONTIGUOUS']);
+  for (const [cmd,field] of [['RecordStreamCheckpoint','checkpointRecordedAt'],['RecordStreamingMetrics','metricsRecordedAt']]) {
+    assert(slice(cmd).commands[0].fields.find(f => f.name === field)?.generated);
+    assert(slice(cmd).events[0].fields.some(f => f.name === field));
   }
 });

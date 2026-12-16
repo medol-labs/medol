@@ -161,7 +161,7 @@ domain ModelIntegration {
       specification "Streaming transport" {
         rule """Require positive maxConcurrentStreams and connectionTimeoutSeconds. Validate protocol and relative paths against the adapter and allowed base URL. Reserve Stream and Warmup for nativeStreamPath and warmupPath respectively, never HTTP endpoint entries or overrides. Require an Invoke endpoint or a native stream path for streaming. Allow an empty HTTP endpoint list for native-only services. Include the complete transport in configDigest."""
         scenario "Native-only service with an allowed stream path" {
-          when DefineModelServiceRevision
+          when DefineModelServiceRevision { serviceKey = "stream" serviceRevision = 1 serviceName = "Stream" adapterKey = "native" baseUrl = "https://models.example.org" }
           then ModelServiceRevisionDefined
         }
         scenario "Unsupported transport or invalid stream capacity" {
@@ -336,12 +336,12 @@ domain ModelIntegration {
         rule """Require streamingTransport on the published service for any streaming capabilities. Require at least one supported mode. Repeated unary requires Invoke with a resolved endpoint. Native streaming requires Stream and nativeStreamPath. Require native streaming for resume. Require Warmup and warmupPath when warmupRequired. Reject Stream or Warmup without corresponding capabilities and paths. Reject adapter-incompatible protocol, state, cancellation or recovery claims."""
         scenario "Repeated unary with a resolved Invoke action" {
           given ModelServiceRevisionPublished
-          when DefineRemoteModelRevision
+          when DefineRemoteModelRevision { modelKey = "unary" revision = 1 remoteModelName = "unary" modelVersion = "v1" }
           then RemoteModelRevisionDefined
         }
         scenario "Native-only model with a matching Stream action" {
           given ModelServiceRevisionPublished
-          when DefineRemoteModelRevision
+          when DefineRemoteModelRevision { modelKey = "native" revision = 1 remoteModelName = "native" modelVersion = "v1" }
           then RemoteModelRevisionDefined
         }
         scenario "Service lacks streaming transport" {

@@ -28,19 +28,87 @@ domain ModelStreamingInference {
       BLOCK
     }
 
+    enum StreamRecoveryMode {
+      RESTART
+      RESUME
+      FAIL
+    }
+
+    value StreamExecutionIdentity {
+      allocationId: UUID
+      workerId: UUID
+      allocationEpoch: Long
+      streamEpoch: Long
+    }
+
+    value StreamSourceIdentity {
+      streamId: UUID
+      sourceRevision: Long
+      authorizationScopeId: UUID
+    }
+
+    value StreamExecutionEvidence {
+      actualModelVersion: String
+      actualSchemaDigest: String
+      routeDigest: String
+      warmupCompleted: Boolean
+      restoredStateDigest: String?
+    }
+
+    value StreamRecoveryCheckpoint {
+      stateRef: String
+      stateDigest: String
+      modelVersion: String
+      streamEpoch: Long
+      processedSequence: Long
+    }
+
+    value StreamTimeoutPolicy {
+      allocationTimeoutSeconds: Long
+      readyTimeoutSeconds: Long
+      controlTimeoutSeconds: Long
+      pauseTimeoutSeconds: Long
+      cleanupTimeoutSeconds: Long
+      idleTimeoutSeconds: Long
+      reconnectTimeoutSeconds: Long
+    }
+
+    enum StreamContinuityRequirement {
+      INDEPENDENT
+      GAP_TOLERANT
+      CONTIGUOUS
+    }
+
+    value StreamResourceRequirement {
+      resourceClass: String
+      resourcePoolKey: String
+      capacityUnits: Int
+    }
+
+    value StreamResourceGrant {
+      capacityScope: UUID
+      reservationId: UUID
+      resourceClass: String
+      grantedCapacityUnits: Int
+    }
+
     value StreamPolicy {
       targetFramesPerSecond: Int
       maxBufferedFrames: Int
       maxFrameAgeMs: Long
       maxResultAgeMs: Long
       backpressurePolicy: StreamBackpressurePolicy
-      idleTimeoutSeconds: Long
-      reconnectTimeoutSeconds: Long
+      recoveryMode: StreamRecoveryMode
+      timeouts: StreamTimeoutPolicy
+      resources: StreamResourceRequirement
+      maxGapFrames: Long
+      checkpointIntervalSeconds: Long
+      metricsIntervalSeconds: Long
     }
 
     note "Manual and directory-backed providers share one binding lifecycle. Resolve the enabled capability before defining a revision. Keep the optional model route separate from the capability schema digest."
 
-    note "A versioned operation identifies an immutable stream contract. Its digest covers both schemas, formats, processing mode, correlation and skipping permission. No endpoint, credential, frame or session policy belongs to this contract."
+    note "A versioned operation identifies an immutable stream contract. Its digest covers both schemas, formats, processing mode, correlation and continuity, skipping and recovery permissions. No endpoint, credential, frame or session policy belongs to this contract."
     risk "Serialize activation by capability against authoritative state. A disabled capability blocks new use even when its binding remains active. Disabling a binding never changes an existing session snapshot."
 
     slice DefineStreamingCapability {
@@ -57,6 +125,9 @@ domain ModelStreamingInference {
         processingMode: StreamProcessingMode
         correlationMode: StreamCorrelationMode
         allowsFrameSkipping: Boolean
+        continuity: StreamContinuityRequirement
+        allowsRestart: Boolean
+        allowsResume: Boolean
       }
       event StreamingCapabilityDefined {
         capabilityId: UUID id
@@ -68,6 +139,9 @@ domain ModelStreamingInference {
         processingMode: StreamProcessingMode
         correlationMode: StreamCorrelationMode
         allowsFrameSkipping: Boolean
+        continuity: StreamContinuityRequirement
+        allowsRestart: Boolean
+        allowsResume: Boolean
         schemaDigest: String portOutput
       }
       state Draft
@@ -126,6 +200,9 @@ domain ModelStreamingInference {
         processingMode: StreamProcessingMode from StreamingCapabilityDefined.processingMode
         correlationMode: StreamCorrelationMode from StreamingCapabilityDefined.correlationMode
         allowsFrameSkipping: Boolean from StreamingCapabilityDefined.allowsFrameSkipping
+        continuity: StreamContinuityRequirement from StreamingCapabilityDefined.continuity
+        allowsRestart: Boolean from StreamingCapabilityDefined.allowsRestart
+        allowsResume: Boolean from StreamingCapabilityDefined.allowsResume
         schemaDigest: String from StreamingCapabilityDefined.schemaDigest
       }
       state Enabled
@@ -162,6 +239,9 @@ domain ModelStreamingInference {
         processingMode: StreamProcessingMode from StreamingCapabilityDefined.processingMode
         correlationMode: StreamCorrelationMode from StreamingCapabilityDefined.correlationMode
         allowsFrameSkipping: Boolean from StreamingCapabilityDefined.allowsFrameSkipping
+        continuity: StreamContinuityRequirement from StreamingCapabilityDefined.continuity
+        allowsRestart: Boolean from StreamingCapabilityDefined.allowsRestart
+        allowsResume: Boolean from StreamingCapabilityDefined.allowsResume
         schemaDigest: String from StreamingCapabilityDefined.schemaDigest
       }
       state Disabled
@@ -188,6 +268,9 @@ domain ModelStreamingInference {
         processingMode: StreamProcessingMode query from StreamingCapabilityDefined.processingMode, StreamingCapabilityEnabled.processingMode, StreamingCapabilityDisabled.processingMode
         correlationMode: StreamCorrelationMode query from StreamingCapabilityDefined.correlationMode, StreamingCapabilityEnabled.correlationMode, StreamingCapabilityDisabled.correlationMode
         allowsFrameSkipping: Boolean from StreamingCapabilityDefined.allowsFrameSkipping, StreamingCapabilityEnabled.allowsFrameSkipping, StreamingCapabilityDisabled.allowsFrameSkipping
+        continuity: StreamContinuityRequirement from StreamingCapabilityDefined.continuity, StreamingCapabilityEnabled.continuity, StreamingCapabilityDisabled.continuity
+        allowsRestart: Boolean from StreamingCapabilityDefined.allowsRestart, StreamingCapabilityEnabled.allowsRestart, StreamingCapabilityDisabled.allowsRestart
+        allowsResume: Boolean from StreamingCapabilityDefined.allowsResume, StreamingCapabilityEnabled.allowsResume, StreamingCapabilityDisabled.allowsResume
         schemaDigest: String from StreamingCapabilityDefined.schemaDigest, StreamingCapabilityEnabled.schemaDigest, StreamingCapabilityDisabled.schemaDigest
         state: StreamingCapability.State query generated
         subscribe StreamingCapabilityDefined
@@ -219,6 +302,7 @@ domain ModelStreamingInference {
         capabilityId: UUID
         operation: String portOutput
         schemaDigest: String portOutput
+        routeDigest: String portOutput
         revision: Long
         providerKey: String
         modelVersion: String
@@ -230,7 +314,7 @@ domain ModelStreamingInference {
       }
       state Draft
       specification "Define streaming binding" {
-        rule """Resolve operation and schema digest from an enabled capability. Validate input and output formats, state handling, frame skipping, positive policy limits and execution mode against the provider. Require BLOCK when skipping is forbidden. Stateful or windowed processing requires ordered native streaming with one frame and one batch element at a time. A directory binding must pin a published route with actual version evidence and respect its limits and warmup requirement."""
+        rule """Resolve operation and schema digest from an enabled capability. Validate input and output formats, state handling, frame skipping, positive policy limits and execution mode against the provider. Require BLOCK when skipping is forbidden. CONTIGUOUS forbids skipping. Only GAP_TOLERANT allows a positive bounded maxGapFrames. Freeze the resource class, pool, required units and independent persistence intervals. Keep the metrics interval below the idle timeout. Stateful or windowed processing requires ordered native streaming with one frame and one batch element at a time. A directory binding must pin a published route with actual version evidence and respect its limits and warmup requirement. Pin the route digest. Require positive deadlines and a permitted recovery mode. RESUME requires provider support and native streaming."""
         expression {
           unique (StreamingBinding.capabilityId, StreamingBinding.revision)
           assert DefineStreamingBinding.revision > 0
@@ -282,6 +366,7 @@ domain ModelStreamingInference {
         capabilityId: UUID from StreamingBindingDefined.capabilityId
         operation: String from StreamingBindingDefined.operation
         schemaDigest: String from StreamingBindingDefined.schemaDigest
+        routeDigest: String from StreamingBindingDefined.routeDigest
         revision: Long from StreamingBindingDefined.revision
         providerKey: String from StreamingBindingDefined.providerKey
         modelVersion: String from StreamingBindingDefined.modelVersion
@@ -293,7 +378,7 @@ domain ModelStreamingInference {
       }
       state Active
       specification "ActivateStreamingBinding contract" {
-        rule """Recheck the enabled capability, frozen contract, policy and provider. Directory routes must still be published. Allow only one active revision per capability. Disable the previous revision before switching."""
+        rule """Recheck the enabled capability, frozen contract, policy and provider. Directory routes must still be published. Allow only one active revision per capability. Use SwitchStreamingBinding to replace a live revision."""
         scenario "Success" {
           given StreamingBindingDefined
           when ActivateStreamingBinding
@@ -319,6 +404,7 @@ domain ModelStreamingInference {
         capabilityId: UUID from StreamingBindingDefined.capabilityId
         operation: String from StreamingBindingDefined.operation
         schemaDigest: String from StreamingBindingDefined.schemaDigest
+        routeDigest: String from StreamingBindingDefined.routeDigest
         revision: Long from StreamingBindingDefined.revision
         providerKey: String from StreamingBindingDefined.providerKey
         modelVersion: String from StreamingBindingDefined.modelVersion
@@ -330,7 +416,7 @@ domain ModelStreamingInference {
       }
       state Disabled
       specification "DisableStreamingBinding contract" {
-        rule """Release the active slot even if the capability is disabled or the route retired. Preserve the original route and policy. A disabled binding is terminal."""
+        rule """Release the active slot even if the capability is disabled or the route retired. Preserve the original route and policy. Only emergency revocation can follow disabling."""
         scenario "Success" {
           given StreamingBindingDefined
           given StreamingBindingActivated
@@ -340,25 +426,135 @@ domain ModelStreamingInference {
       }
     }
 
+    slice SwitchStreamingBinding {
+      actor StreamingAdministrator
+      reactsTo StreamingBindingActivated
+      command SwitchStreamingBinding {
+        bindingId: UUID id from StreamingBindingCatalog.bindingId
+        replacementBindingId: UUID from StreamingBindingCatalog.bindingId
+      }
+      event StreamingBindingSwitched {
+        bindingId: UUID id from StreamingBindingDefined.bindingId
+        capabilityId: UUID from StreamingBindingDefined.capabilityId
+        operation: String from StreamingBindingDefined.operation
+        schemaDigest: String from StreamingBindingDefined.schemaDigest
+        routeDigest: String from StreamingBindingDefined.routeDigest
+        revision: Long from StreamingBindingDefined.revision
+        providerKey: String from StreamingBindingDefined.providerKey
+        modelVersion: String from StreamingBindingDefined.modelVersion
+        executionMode: StreamingExecutionMode from StreamingBindingDefined.executionMode
+        maxInFlightFrames: Int from StreamingBindingDefined.maxInFlightFrames
+        maxBatchSize: Int from StreamingBindingDefined.maxBatchSize
+        warmupRequired: Boolean from StreamingBindingDefined.warmupRequired
+        defaultPolicy: StreamPolicy from StreamingBindingDefined.defaultPolicy
+        replacementBindingId: UUID
+      }
+      state Retired
+      specification "SwitchStreamingBinding contract" {
+        rule """Compare the current active binding ID. Validate a different draft for the same enabled capability and its published route. Append StreamingBindingSwitched for the retiring binding and StreamingBindingActivated for the replacement atomically. Existing sessions keep their snapshot."""
+        scenario "Success" {
+          given StreamingBindingDefined
+          given StreamingBindingActivated
+          when SwitchStreamingBinding
+          then StreamingBindingSwitched
+        }
+      }
+    }
+
+    slice RetireStreamingBinding {
+      actor StreamingAdministrator
+      reactsTo StreamingBindingActivated
+      command RetireStreamingBinding {
+        bindingId: UUID id from StreamingBindingCatalog.bindingId
+      }
+      event StreamingBindingRetired {
+        bindingId: UUID id from StreamingBindingDefined.bindingId
+        capabilityId: UUID from StreamingBindingDefined.capabilityId
+        operation: String from StreamingBindingDefined.operation
+        schemaDigest: String from StreamingBindingDefined.schemaDigest
+        routeDigest: String from StreamingBindingDefined.routeDigest
+        revision: Long from StreamingBindingDefined.revision
+        providerKey: String from StreamingBindingDefined.providerKey
+        modelVersion: String from StreamingBindingDefined.modelVersion
+        executionMode: StreamingExecutionMode from StreamingBindingDefined.executionMode
+        maxInFlightFrames: Int from StreamingBindingDefined.maxInFlightFrames
+        maxBatchSize: Int from StreamingBindingDefined.maxBatchSize
+        warmupRequired: Boolean from StreamingBindingDefined.warmupRequired
+        defaultPolicy: StreamPolicy from StreamingBindingDefined.defaultPolicy
+      }
+      state Retired
+      specification "RetireStreamingBinding contract" {
+        rule """Stop accepting new sessions without disturbing pinned sessions."""
+        scenario "Success" {
+          given StreamingBindingDefined
+          given StreamingBindingActivated
+          when RetireStreamingBinding
+          then StreamingBindingRetired
+        }
+      }
+    }
+
+    slice RevokeStreamingBinding {
+      actor StreamingAdministrator
+      reactsTo StreamingBindingActivated
+      reactsTo StreamingBindingDisabled
+      reactsTo StreamingBindingSwitched
+      reactsTo StreamingBindingRetired
+      command RevokeStreamingBinding {
+        bindingId: UUID id from StreamingBindingCatalog.bindingId
+      }
+      event StreamingBindingRevoked {
+        bindingId: UUID id from StreamingBindingDefined.bindingId
+        capabilityId: UUID from StreamingBindingDefined.capabilityId
+        operation: String from StreamingBindingDefined.operation
+        schemaDigest: String from StreamingBindingDefined.schemaDigest
+        routeDigest: String from StreamingBindingDefined.routeDigest
+        revision: Long from StreamingBindingDefined.revision
+        providerKey: String from StreamingBindingDefined.providerKey
+        modelVersion: String from StreamingBindingDefined.modelVersion
+        executionMode: StreamingExecutionMode from StreamingBindingDefined.executionMode
+        maxInFlightFrames: Int from StreamingBindingDefined.maxInFlightFrames
+        maxBatchSize: Int from StreamingBindingDefined.maxBatchSize
+        warmupRequired: Boolean from StreamingBindingDefined.warmupRequired
+        defaultPolicy: StreamPolicy from StreamingBindingDefined.defaultPolicy
+      }
+      state Revoked
+      specification "RevokeStreamingBinding contract" {
+        rule """Fence this revision immediately, including previously retired revisions. Fail all live sessions pinned to it with BINDING_REVOKED. Do not disturb a replacement revision."""
+        scenario "Success" {
+          given StreamingBindingDefined
+          given StreamingBindingActivated
+          when RevokeStreamingBinding
+          then StreamingBindingRevoked
+        }
+      }
+    }
+
     slice StreamingBindingCatalog {
       actor StreamingAdministrator
       readmodel StreamingBindingCatalog[] {
-        bindingId: UUID id from StreamingBindingDefined.bindingId, StreamingBindingActivated.bindingId, StreamingBindingDisabled.bindingId
-        capabilityId: UUID query from StreamingBindingDefined.capabilityId, StreamingBindingActivated.capabilityId, StreamingBindingDisabled.capabilityId
-        operation: String display query from StreamingBindingDefined.operation, StreamingBindingActivated.operation, StreamingBindingDisabled.operation
-        schemaDigest: String from StreamingBindingDefined.schemaDigest, StreamingBindingActivated.schemaDigest, StreamingBindingDisabled.schemaDigest
-        revision: Long from StreamingBindingDefined.revision, StreamingBindingActivated.revision, StreamingBindingDisabled.revision
-        providerKey: String query from StreamingBindingDefined.providerKey, StreamingBindingActivated.providerKey, StreamingBindingDisabled.providerKey
-        modelVersion: String query from StreamingBindingDefined.modelVersion, StreamingBindingActivated.modelVersion, StreamingBindingDisabled.modelVersion
-        executionMode: StreamingExecutionMode query from StreamingBindingDefined.executionMode, StreamingBindingActivated.executionMode, StreamingBindingDisabled.executionMode
-        maxInFlightFrames: Int from StreamingBindingDefined.maxInFlightFrames, StreamingBindingActivated.maxInFlightFrames, StreamingBindingDisabled.maxInFlightFrames
-        maxBatchSize: Int from StreamingBindingDefined.maxBatchSize, StreamingBindingActivated.maxBatchSize, StreamingBindingDisabled.maxBatchSize
-        warmupRequired: Boolean from StreamingBindingDefined.warmupRequired, StreamingBindingActivated.warmupRequired, StreamingBindingDisabled.warmupRequired
-        defaultPolicy: StreamPolicy from StreamingBindingDefined.defaultPolicy, StreamingBindingActivated.defaultPolicy, StreamingBindingDisabled.defaultPolicy
+        bindingId: UUID id from StreamingBindingDefined.bindingId, StreamingBindingActivated.bindingId, StreamingBindingDisabled.bindingId, StreamingBindingSwitched.bindingId, StreamingBindingRetired.bindingId, StreamingBindingRevoked.bindingId
+        capabilityId: UUID query from StreamingBindingDefined.capabilityId, StreamingBindingActivated.capabilityId, StreamingBindingDisabled.capabilityId, StreamingBindingSwitched.capabilityId, StreamingBindingRetired.capabilityId, StreamingBindingRevoked.capabilityId
+        operation: String display query from StreamingBindingDefined.operation, StreamingBindingActivated.operation, StreamingBindingDisabled.operation, StreamingBindingSwitched.operation, StreamingBindingRetired.operation, StreamingBindingRevoked.operation
+        schemaDigest: String from StreamingBindingDefined.schemaDigest, StreamingBindingActivated.schemaDigest, StreamingBindingDisabled.schemaDigest, StreamingBindingSwitched.schemaDigest, StreamingBindingRetired.schemaDigest, StreamingBindingRevoked.schemaDigest
+        routeDigest: String from StreamingBindingDefined.routeDigest, StreamingBindingActivated.routeDigest, StreamingBindingDisabled.routeDigest, StreamingBindingSwitched.routeDigest, StreamingBindingRetired.routeDigest, StreamingBindingRevoked.routeDigest
+        revision: Long from StreamingBindingDefined.revision, StreamingBindingActivated.revision, StreamingBindingDisabled.revision, StreamingBindingSwitched.revision, StreamingBindingRetired.revision, StreamingBindingRevoked.revision
+        providerKey: String query from StreamingBindingDefined.providerKey, StreamingBindingActivated.providerKey, StreamingBindingDisabled.providerKey, StreamingBindingSwitched.providerKey, StreamingBindingRetired.providerKey, StreamingBindingRevoked.providerKey
+        modelVersion: String query from StreamingBindingDefined.modelVersion, StreamingBindingActivated.modelVersion, StreamingBindingDisabled.modelVersion, StreamingBindingSwitched.modelVersion, StreamingBindingRetired.modelVersion, StreamingBindingRevoked.modelVersion
+        executionMode: StreamingExecutionMode query from StreamingBindingDefined.executionMode, StreamingBindingActivated.executionMode, StreamingBindingDisabled.executionMode, StreamingBindingSwitched.executionMode, StreamingBindingRetired.executionMode, StreamingBindingRevoked.executionMode
+        maxInFlightFrames: Int from StreamingBindingDefined.maxInFlightFrames, StreamingBindingActivated.maxInFlightFrames, StreamingBindingDisabled.maxInFlightFrames, StreamingBindingSwitched.maxInFlightFrames, StreamingBindingRetired.maxInFlightFrames, StreamingBindingRevoked.maxInFlightFrames
+        maxBatchSize: Int from StreamingBindingDefined.maxBatchSize, StreamingBindingActivated.maxBatchSize, StreamingBindingDisabled.maxBatchSize, StreamingBindingSwitched.maxBatchSize, StreamingBindingRetired.maxBatchSize, StreamingBindingRevoked.maxBatchSize
+        warmupRequired: Boolean from StreamingBindingDefined.warmupRequired, StreamingBindingActivated.warmupRequired, StreamingBindingDisabled.warmupRequired, StreamingBindingSwitched.warmupRequired, StreamingBindingRetired.warmupRequired, StreamingBindingRevoked.warmupRequired
+        defaultPolicy: StreamPolicy from StreamingBindingDefined.defaultPolicy, StreamingBindingActivated.defaultPolicy, StreamingBindingDisabled.defaultPolicy, StreamingBindingSwitched.defaultPolicy, StreamingBindingRetired.defaultPolicy, StreamingBindingRevoked.defaultPolicy
+        replacementBindingId: UUID? from StreamingBindingSwitched.replacementBindingId
         state: StreamingBinding.State query generated
         subscribe StreamingBindingDefined
         subscribe StreamingBindingActivated
         subscribe StreamingBindingDisabled
+        subscribe StreamingBindingSwitched
+        subscribe StreamingBindingRetired
+        subscribe StreamingBindingRevoked
+        eligible for RetireStreamingBinding when { StreamingBinding.state == Active }
         eligible for ActivateStreamingBinding when { StreamingBinding.state == Draft }
         eligible for DisableStreamingBinding when { StreamingBinding.state == Active }
       }
@@ -367,6 +563,11 @@ domain ModelStreamingInference {
     enum StreamingFailureReason {
       ALLOCATION_REJECTED
       LEASE_EXPIRED
+      ALLOCATION_TIMEOUT
+      READY_TIMEOUT
+      CONTROL_TIMEOUT
+      PAUSE_TIMEOUT
+      RECOVERY_FAILED
       START_TIMEOUT
       SOURCE_DISCONNECTED
       RECONNECT_TIMEOUT
@@ -374,12 +575,18 @@ domain ModelStreamingInference {
       IDLE_TIMEOUT
       STOP_TIMEOUT
       AUTHORIZATION_REVOKED
+      BINDING_REVOKED
+      CONTINUITY_LOST
     }
 
     note "One session pins one authorized logical stream and one immutable binding. Keep frames, outputs, credentials, connections and heartbeats out of session events."
     note "Every transition advances controlRevision. Workers must echo the revision of the pending operation. Resume and reconnect advance streamEpoch before accepting frames. A new epoch invalidates all previous results."
     risk "Only trusted workers may acknowledge effects. A stop supersedes outstanding work. Keep the session stopped or failed until all pending grants and connections are fenced and release is confirmed. Never perform external actions on replay."
 
+    note "Resolve source identity from the business authorizer. Revalidate owner, source revision and authorization scope on start, resume, reconnect, subscription and delivery. Revocation fails the session without preventing stop or cleanup."
+    note "Server UTC state entry time and frozen timeouts determine operation deadlines. Running idle time uses the latest current-epoch frame activity. Recheck revision and deadline before failure. Cancel pending requests and request cleanup after termination. Never infer physical release from timeout."
+    note "Fence acknowledgements by active allocation, worker, allocation epoch and stream epoch. Require actual version, schema, pinned route and required warmup evidence before running. A stopped acknowledgement without an execution requires no active worker."
+    note "FAIL disallows continuation after disconnect. RESTART resets state. RESUME requires native provider support and verified restoration of the previous epoch checkpoint. Progress alone cannot restore model state."
     slice CreateStreamingInferenceSession {
       actor StreamingCaller
       port
@@ -396,13 +603,16 @@ domain ModelStreamingInference {
         streamId: UUID
         capabilityId: UUID
         callerScope: UUID portOutput
+        sourceIdentity: StreamSourceIdentity portOutput
         operation: String portOutput
         schemaDigest: String portOutput
+        routeDigest: String portOutput
         inputFormat: String portOutput
         outputFormat: String portOutput
         processingMode: StreamProcessingMode portOutput
         correlationMode: StreamCorrelationMode portOutput
         allowsFrameSkipping: Boolean portOutput
+        continuity: StreamContinuityRequirement portOutput
         bindingId: UUID portOutput
         bindingRevision: Long portOutput
         providerKey: String portOutput
@@ -412,6 +622,8 @@ domain ModelStreamingInference {
         maxBatchSize: Int portOutput
         warmupRequired: Boolean portOutput
         streamPolicy: StreamPolicy portOutput
+        capacityScope: UUID portOutput
+        resources: StreamResourceRequirement portOutput
         createdAt: DateTime portOutput
         controlRevision: Long derived = 1
         streamEpoch: Long derived = 1
@@ -444,12 +656,16 @@ domain ModelStreamingInference {
       command RequestSessionAllocation {
         sessionId: UUID id from StreamingInferenceSessionCreated.sessionId
         allocationId: UUID generated technical
+        stateEnteredAt: DateTime generated technical
       }
       event SessionAllocationRequested {
         sessionId: UUID id
+        capacityScope: UUID from StreamingInferenceSessionCreated.capacityScope
+        resources: StreamResourceRequirement from StreamingInferenceSessionCreated.resources
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
         allocationId: UUID
+        stateEnteredAt: DateTime
       }
       state Allocating
       specification "RequestSessionAllocation contract" {
@@ -469,12 +685,16 @@ domain ModelStreamingInference {
         sessionId: UUID id
         expectedRevision: Long
         allocationId: UUID
+        execution: StreamExecutionIdentity
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionReady {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
         allocationId: UUID
+        execution: StreamExecutionIdentity
+        stateEnteredAt: DateTime
       }
       state Ready
       specification "ConfirmSessionReady contract" {
@@ -508,11 +728,13 @@ domain ModelStreamingInference {
       command StartStreamingSession {
         sessionId: UUID id from StreamingSessionList.sessionId
         expectedRevision: Long derived from StreamingSessionList.controlRevision by sessionId
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionStartRequested {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        stateEnteredAt: DateTime
       }
       state Starting
       specification "StartStreamingSession contract" {
@@ -541,11 +763,17 @@ domain ModelStreamingInference {
       command ConfirmStreamingSessionStarted {
         sessionId: UUID id
         expectedRevision: Long
+        execution: StreamExecutionIdentity
+        evidence: StreamExecutionEvidence
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionStarted {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        execution: StreamExecutionIdentity
+        evidence: StreamExecutionEvidence
+        stateEnteredAt: DateTime
       }
       state Running
       specification "ConfirmStreamingSessionStarted contract" {
@@ -575,11 +803,13 @@ domain ModelStreamingInference {
       command PauseStreamingSession {
         sessionId: UUID id from StreamingSessionList.sessionId
         expectedRevision: Long derived from StreamingSessionList.controlRevision by sessionId
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionPauseRequested {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        stateEnteredAt: DateTime
       }
       state Pausing
       specification "PauseStreamingSession contract" {
@@ -610,11 +840,15 @@ domain ModelStreamingInference {
       command ConfirmStreamingSessionPaused {
         sessionId: UUID id
         expectedRevision: Long
+        execution: StreamExecutionIdentity
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionPaused {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        execution: StreamExecutionIdentity
+        stateEnteredAt: DateTime
       }
       state Paused
       specification "ConfirmStreamingSessionPaused contract" {
@@ -646,12 +880,14 @@ domain ModelStreamingInference {
       command ResumeStreamingSession {
         sessionId: UUID id from StreamingSessionList.sessionId
         expectedRevision: Long derived from StreamingSessionList.controlRevision by sessionId
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionResumeRequested {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
         streamEpoch: Long derived = StreamingInferenceSession.streamEpoch + 1
+        stateEnteredAt: DateTime
       }
       state Resuming
       specification "ResumeStreamingSession contract" {
@@ -684,11 +920,17 @@ domain ModelStreamingInference {
       command ConfirmStreamingSessionResumed {
         sessionId: UUID id
         expectedRevision: Long
+        execution: StreamExecutionIdentity
+        evidence: StreamExecutionEvidence
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionResumed {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        execution: StreamExecutionIdentity
+        evidence: StreamExecutionEvidence
+        stateEnteredAt: DateTime
       }
       state Running
       specification "ConfirmStreamingSessionResumed contract" {
@@ -720,19 +962,24 @@ domain ModelStreamingInference {
       actor StreamingWorker
       reactsTo StreamingSessionStarted
       reactsTo StreamingSessionResumed
+      reactsTo StreamReconnected
       command BeginStreamReconnection {
         sessionId: UUID id
         expectedRevision: Long
+        execution: StreamExecutionIdentity
+        stateEnteredAt: DateTime generated technical
       }
       event StreamReconnectionStarted {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
         streamEpoch: Long derived = StreamingInferenceSession.streamEpoch + 1
+        execution: StreamExecutionIdentity
+        stateEnteredAt: DateTime
       }
       state Reconnecting
       specification "BeginStreamReconnection contract" {
-        rule """Fence previous frames immediately. Use the frozen reconnect timeout. Reject a change of source, model or contract."""
+        rule """Fence previous frames immediately. FAIL terminates with SOURCE_DISCONNECTED. RESUME without a matching recovery checkpoint terminates with RECOVERY_FAILED. Otherwise use the frozen reconnect timeout. Reject a change of source, model or contract."""
         expression {
           assert BeginStreamReconnection.expectedRevision == StreamingInferenceSession.controlRevision
         }
@@ -763,11 +1010,17 @@ domain ModelStreamingInference {
       command ConfirmStreamReconnected {
         sessionId: UUID id
         expectedRevision: Long
+        execution: StreamExecutionIdentity
+        evidence: StreamExecutionEvidence
+        stateEnteredAt: DateTime generated technical
       }
       event StreamReconnected {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        execution: StreamExecutionIdentity
+        evidence: StreamExecutionEvidence
+        stateEnteredAt: DateTime
       }
       state Running
       specification "ConfirmStreamReconnected contract" {
@@ -813,11 +1066,13 @@ domain ModelStreamingInference {
       command StopStreamingSession {
         sessionId: UUID id from StreamingSessionList.sessionId
         expectedRevision: Long derived from StreamingSessionList.controlRevision by sessionId
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionStopRequested {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        stateEnteredAt: DateTime
       }
       state Stopping
       specification "StopStreamingSession contract" {
@@ -854,11 +1109,15 @@ domain ModelStreamingInference {
       command ConfirmStreamingSessionStopped {
         sessionId: UUID id
         expectedRevision: Long
+        execution: StreamExecutionIdentity?
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionStopped {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        execution: StreamExecutionIdentity?
+        stateEnteredAt: DateTime
       }
       state Stopped
       specification "ConfirmStreamingSessionStopped contract" {
@@ -908,18 +1167,36 @@ domain ModelStreamingInference {
         sessionId: UUID id
         expectedRevision: Long
         failureReason: StreamingFailureReason
+        execution: StreamExecutionIdentity?
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionFailed {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
         failureReason: StreamingFailureReason
+        stateEnteredAt: DateTime
       }
       state Failed
       specification "FailStreamingSession contract" {
-        rule """Record only a sanitized failure category. Fence all input and require cleanup even for partial allocation."""
+        rule """Worker failures require the current execution identity while an allocation is active. The trusted supervisor checks authoritative deadlines and current source authorization against the expected revision. Record only a sanitized failure category. Fence all input and require cleanup even for partial allocation."""
         expression {
           assert FailStreamingSession.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Allocation rejection fails a waiting session" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 }
+          given SessionAllocationRequested { controlRevision = 2 }
+          given StreamAllocationRejected
+          when FailStreamingSession { expectedRevision = 2 failureReason = "ALLOCATION_REJECTED" }
+          then StreamingSessionFailed
+        }
+        scenario "Lease expiry fences a ready session" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 }
+          given SessionAllocationRequested { controlRevision = 2 }
+          given StreamingSessionReady { controlRevision = 3 }
+          given StreamAllocationExpired
+          when FailStreamingSession { expectedRevision = 3 failureReason = "LEASE_EXPIRED" }
+          then StreamingSessionFailed
         }
         scenario "Success" {
           given StreamingInferenceSessionCreated { controlRevision = 1 }
@@ -941,15 +1218,17 @@ domain ModelStreamingInference {
       command ConfirmSessionReleased {
         sessionId: UUID id
         expectedRevision: Long
+        stateEnteredAt: DateTime generated technical
       }
       event StreamingSessionReleased {
         sessionId: UUID id
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope
         controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        stateEnteredAt: DateTime
       }
       state Released
       specification "ConfirmSessionReleased contract" {
-        rule """Confirm all resources have been released or no grant exists. Preserve the original outcome and failure reason."""
+        rule """Reconcile after StreamAllocationReleased, StreamAllocationRejected or StreamAllocationReclaimed. Never release a session with outstanding capacity. Confirm all resources have been released or no grant exists. Preserve the original outcome and failure reason."""
         expression {
           assert ConfirmSessionReleased.expectedRevision == StreamingInferenceSession.controlRevision
         }
@@ -967,6 +1246,7 @@ domain ModelStreamingInference {
           given StreamReconnected { controlRevision = 11 }
           given StreamingSessionStopRequested { controlRevision = 12 }
           given StreamingSessionStopped { controlRevision = 13 }
+          given StreamAllocationReleased
           when ConfirmSessionReleased { expectedRevision = 13 }
           then StreamingSessionReleased
         }
@@ -994,6 +1274,7 @@ domain ModelStreamingInference {
         executionMode: StreamingExecutionMode from StreamingInferenceSessionCreated.executionMode
         createdAt: DateTime from StreamingInferenceSessionCreated.createdAt
         controlRevision: Long from StreamingInferenceSessionCreated.controlRevision, SessionAllocationRequested.controlRevision, StreamingSessionReady.controlRevision, StreamingSessionStartRequested.controlRevision, StreamingSessionStarted.controlRevision, StreamingSessionPauseRequested.controlRevision, StreamingSessionPaused.controlRevision, StreamingSessionResumeRequested.controlRevision, StreamingSessionResumed.controlRevision, StreamReconnectionStarted.controlRevision, StreamReconnected.controlRevision, StreamingSessionStopRequested.controlRevision, StreamingSessionStopped.controlRevision, StreamingSessionFailed.controlRevision, StreamingSessionReleased.controlRevision
+        stateEnteredAt: DateTime from StreamingInferenceSessionCreated.createdAt, SessionAllocationRequested.stateEnteredAt, StreamingSessionReady.stateEnteredAt, StreamingSessionStartRequested.stateEnteredAt, StreamingSessionStarted.stateEnteredAt, StreamingSessionPauseRequested.stateEnteredAt, StreamingSessionPaused.stateEnteredAt, StreamingSessionResumeRequested.stateEnteredAt, StreamingSessionResumed.stateEnteredAt, StreamReconnectionStarted.stateEnteredAt, StreamReconnected.stateEnteredAt, StreamingSessionStopRequested.stateEnteredAt, StreamingSessionStopped.stateEnteredAt, StreamingSessionFailed.stateEnteredAt, StreamingSessionReleased.stateEnteredAt
         streamEpoch: Long from StreamingInferenceSessionCreated.streamEpoch, StreamingSessionResumeRequested.streamEpoch, StreamReconnectionStarted.streamEpoch
         allocationId: UUID? from SessionAllocationRequested.allocationId, StreamingSessionReady.allocationId
         failureReason: StreamingFailureReason? from StreamingSessionFailed.failureReason
@@ -1027,11 +1308,13 @@ domain ModelStreamingInference {
         callerScope: UUID from StreamingInferenceSessionCreated.callerScope, SessionAllocationRequested.callerScope, StreamingSessionReady.callerScope, StreamingSessionStartRequested.callerScope, StreamingSessionStarted.callerScope, StreamingSessionPauseRequested.callerScope, StreamingSessionPaused.callerScope, StreamingSessionResumeRequested.callerScope, StreamingSessionResumed.callerScope, StreamReconnectionStarted.callerScope, StreamReconnected.callerScope, StreamingSessionStopRequested.callerScope, StreamingSessionStopped.callerScope, StreamingSessionFailed.callerScope, StreamingSessionReleased.callerScope
         operation: String display query from StreamingInferenceSessionCreated.operation
         schemaDigest: String from StreamingInferenceSessionCreated.schemaDigest
+        routeDigest: String from StreamingInferenceSessionCreated.routeDigest
         inputFormat: String from StreamingInferenceSessionCreated.inputFormat
         outputFormat: String from StreamingInferenceSessionCreated.outputFormat
         processingMode: StreamProcessingMode from StreamingInferenceSessionCreated.processingMode
         correlationMode: StreamCorrelationMode from StreamingInferenceSessionCreated.correlationMode
         allowsFrameSkipping: Boolean from StreamingInferenceSessionCreated.allowsFrameSkipping
+        continuity: StreamContinuityRequirement from StreamingInferenceSessionCreated.continuity
         bindingId: UUID query from StreamingInferenceSessionCreated.bindingId
         bindingRevision: Long from StreamingInferenceSessionCreated.bindingRevision
         providerKey: String from StreamingInferenceSessionCreated.providerKey
@@ -1040,9 +1323,11 @@ domain ModelStreamingInference {
         maxInFlightFrames: Int from StreamingInferenceSessionCreated.maxInFlightFrames
         maxBatchSize: Int from StreamingInferenceSessionCreated.maxBatchSize
         warmupRequired: Boolean from StreamingInferenceSessionCreated.warmupRequired
+        sourceIdentity: StreamSourceIdentity from StreamingInferenceSessionCreated.sourceIdentity
         streamPolicy: StreamPolicy from StreamingInferenceSessionCreated.streamPolicy
         createdAt: DateTime from StreamingInferenceSessionCreated.createdAt
         controlRevision: Long from StreamingInferenceSessionCreated.controlRevision, SessionAllocationRequested.controlRevision, StreamingSessionReady.controlRevision, StreamingSessionStartRequested.controlRevision, StreamingSessionStarted.controlRevision, StreamingSessionPauseRequested.controlRevision, StreamingSessionPaused.controlRevision, StreamingSessionResumeRequested.controlRevision, StreamingSessionResumed.controlRevision, StreamReconnectionStarted.controlRevision, StreamReconnected.controlRevision, StreamingSessionStopRequested.controlRevision, StreamingSessionStopped.controlRevision, StreamingSessionFailed.controlRevision, StreamingSessionReleased.controlRevision
+        stateEnteredAt: DateTime from StreamingInferenceSessionCreated.createdAt, SessionAllocationRequested.stateEnteredAt, StreamingSessionReady.stateEnteredAt, StreamingSessionStartRequested.stateEnteredAt, StreamingSessionStarted.stateEnteredAt, StreamingSessionPauseRequested.stateEnteredAt, StreamingSessionPaused.stateEnteredAt, StreamingSessionResumeRequested.stateEnteredAt, StreamingSessionResumed.stateEnteredAt, StreamReconnectionStarted.stateEnteredAt, StreamReconnected.stateEnteredAt, StreamingSessionStopRequested.stateEnteredAt, StreamingSessionStopped.stateEnteredAt, StreamingSessionFailed.stateEnteredAt, StreamingSessionReleased.stateEnteredAt
         streamEpoch: Long from StreamingInferenceSessionCreated.streamEpoch, StreamingSessionResumeRequested.streamEpoch, StreamReconnectionStarted.streamEpoch
         allocationId: UUID? from SessionAllocationRequested.allocationId, StreamingSessionReady.allocationId
         failureReason: StreamingFailureReason? from StreamingSessionFailed.failureReason
@@ -1078,6 +1363,7 @@ domain ModelStreamingInference {
       lastProcessedSequence: Long
       lastDeliveredSequence: Long
       checkpointAt: DateTime
+      recovery: StreamRecoveryCheckpoint?
     }
 
     value StreamMetricsWindow {
@@ -1098,12 +1384,16 @@ domain ModelStreamingInference {
       reconnectCount: Long
       lastFrameAt: DateTime?
       lastResultAt: DateTime?
+      maxSequenceGap: Long
     }
 
     note "One allocation per session. Only the trusted allocator can grant capacity and assign a positive fencing epoch. Scope worker authority by session, allocation, worker and epoch. An expired allocation cannot be renewed or reassigned."
     note "Persist only lease extensions, recovery checkpoints and coarse non-overlapping metric windows. Transport heartbeats, frame payloads and individual timings stay outside the event store. All timestamps are UTC."
     risk "Timeout scanning must compare the current lease revision and deadline. Expiry fences the worker immediately. Confirm physical release or reclamation before recycling capacity. Replay must never allocate or release physical resources."
 
+    note "StreamAllocationRejected while allocating and StreamAllocationExpired before termination invoke FailStreamingSession in the same append. Ignore rejection during stopping and never reopen terminal sessions."
+    note "StreamingSessionStopped and StreamingSessionFailed schedule cleanup. Reject a pending request with SESSION_CLOSED or request ReleaseStreamAllocation for granted and active leases. StreamAllocationReleased, StreamAllocationReclaimed and StreamAllocationRejected permit ConfirmSessionReleased. Retry with authoritative state and revision."
+    note "Report transient frame timing and queue samples to the telemetry adapter outside the event store. Persist only rate-limited progress checkpoints and metric windows. A gap beyond the contract fails the live session with CONTINUITY_LOST."
     slice RequestStreamAllocation {
       actor StreamingWorker
       startsLifecycle
@@ -1113,17 +1403,21 @@ domain ModelStreamingInference {
       }
       command RequestStreamAllocation {
         allocationId: UUID id from SessionAllocationRequested.allocationId
+        capacityScope: UUID from SessionAllocationRequested.capacityScope
+        resources: StreamResourceRequirement from SessionAllocationRequested.resources
         sessionId: UUID from SessionAllocationRequested.sessionId
         callerScope: UUID from SessionAllocationRequested.callerScope
       }
       event StreamAllocationRequested {
         allocationId: UUID id
+        capacityScope: UUID
+        resources: StreamResourceRequirement
         sessionId: UUID
         callerScope: UUID
       }
       state Requested
       specification "RequestStreamAllocation contract" {
-        rule """Accept only the matching session request while it is allocating. Deduplicate redelivery by allocation ID. Ignore requests superseded by session shutdown."""
+        rule """Accept only the matching session request while it is allocating. Forward its frozen capacity scope and resource requirement to the allocator. The directory scope is the service revision. Manual bindings use the binding ID. Deduplicate redelivery by allocation ID. Ignore requests superseded by session shutdown."""
         scenario "Success" {
           when RequestStreamAllocation
           then StreamAllocationRequested
@@ -1140,6 +1434,7 @@ domain ModelStreamingInference {
         workerId: UUID
         allocationEpoch: Long
         resourcePoolKey: String
+        grant: StreamResourceGrant
         leaseExpiresAt: DateTime
       }
       event StreamAllocationGranted {
@@ -1149,12 +1444,13 @@ domain ModelStreamingInference {
         workerId: UUID
         allocationEpoch: Long
         resourcePoolKey: String
+        grant: StreamResourceGrant
         leaseExpiresAt: DateTime
         leaseRevision: Long derived = 1
       }
       state Granted
       specification "GrantStreamAllocation contract" {
-        rule """Require an authoritative capacity reservation, a nonblank resource pool, an allocator-issued epoch and a future lease deadline. Reject grants after the session leaves Allocating."""
+        rule """Verify the allocator reservation against allocation, worker, fencing epoch, deadline and frozen resource requirement. Count outstanding grants until physical release or reclaim against the service revision stream limit. Require a unique reservation, a nonblank resource pool, an allocator-issued epoch and a future lease deadline. Reject grants after the session leaves Allocating."""
         expression {
           assert GrantStreamAllocation.allocationEpoch > 0
         }
@@ -1187,7 +1483,7 @@ domain ModelStreamingInference {
       }
       state Rejected
       specification "RejectStreamAllocation contract" {
-        rule """Record a sanitized rejection without reserving capacity. Fail a still allocating session. A closed session may discard its pending request."""
+        rule """Atomically invoke FailStreamingSession with ALLOCATION_REJECTED while Allocating. Record a sanitized rejection without reserving capacity. Fail a still allocating session. A closed session may discard its pending request."""
         expression {
           assert RejectStreamAllocation.sessionId == StreamAllocation.sessionId
         }
@@ -1337,6 +1633,7 @@ domain ModelStreamingInference {
         workerId: UUID
         allocationEpoch: Long
         checkpoint: StreamCheckpoint
+        checkpointRecordedAt: DateTime generated technical
       }
       event StreamCheckpointRecorded {
         allocationId: UUID id
@@ -1345,10 +1642,11 @@ domain ModelStreamingInference {
         workerId: UUID
         allocationEpoch: Long
         checkpoint: StreamCheckpoint
+        checkpointRecordedAt: DateTime
       }
       state Active
       specification "RecordStreamCheckpoint contract" {
-        rule """Accept recovery boundaries only from the live owner and current input epoch. Sequences are nonnegative and delivered cannot exceed processed or accepted. Reject regressions within an epoch."""
+        rule """Enforce checkpointIntervalSeconds independently of monitoring windows by server time. Accept recovery boundaries only from the live owner and current input epoch. Sequences are nonnegative and delivered cannot exceed processed or accepted. Reject regressions within an epoch."""
         expression {
           assert RecordStreamCheckpoint.sessionId == StreamAllocation.sessionId
           assert RecordStreamCheckpoint.workerId == StreamAllocation.workerId
@@ -1397,6 +1695,7 @@ domain ModelStreamingInference {
         workerId: UUID
         allocationEpoch: Long
         metrics: StreamMetricsWindow
+        metricsRecordedAt: DateTime generated technical
       }
       event StreamingMetricsRecorded {
         allocationId: UUID id
@@ -1405,10 +1704,11 @@ domain ModelStreamingInference {
         workerId: UUID
         allocationEpoch: Long
         metrics: StreamMetricsWindow
+        metricsRecordedAt: DateTime
       }
       state Active
       specification "RecordStreamingMetrics contract" {
-        rule """Accept only non-overlapping UTC windows for the current input epoch. Reject invalid counters, impossible buffer occupancy and inconsistent latency percentiles. Omit unavailable timing measurements."""
+        rule """Apply metricsIntervalSeconds by server time. Detect gaps in the current epoch. Fail the session atomically when gaps violate the frozen continuity requirement. Accept only non-overlapping UTC windows for the current input epoch. Reject invalid counters, impossible buffer occupancy and inconsistent latency percentiles. Omit unavailable timing measurements."""
         expression {
           assert RecordStreamingMetrics.sessionId == StreamAllocation.sessionId
           assert RecordStreamingMetrics.workerId == StreamAllocation.workerId
@@ -1467,7 +1767,7 @@ domain ModelStreamingInference {
       }
       state Releasing
       specification "ReleaseStreamAllocation contract" {
-        rule """Fence further work after stop or failure and request release of the matching grant. Use expiry for abandoned resources."""
+        rule """Reconcile StreamingSessionStopped and StreamingSessionFailed. Cancel pending requests through RejectStreamAllocation instead. Fence further work after stop or failure and request release of the matching grant. Use expiry for abandoned resources."""
         expression {
           assert ReleaseStreamAllocation.sessionId == StreamAllocation.sessionId
           assert ReleaseStreamAllocation.workerId == StreamAllocation.workerId
@@ -1579,7 +1879,7 @@ domain ModelStreamingInference {
       }
       state Expired
       specification "ExpireStreamAllocation contract" {
-        rule """Require the current lease revision and an elapsed deadline. Fence the worker and fail any nonterminal session. Retain capacity until reclamation is confirmed."""
+        rule """Atomically invoke FailStreamingSession with LEASE_EXPIRED for nonterminal sessions. Require the current lease revision and an elapsed deadline. Fence the worker and fail any nonterminal session. Retain capacity until reclamation is confirmed."""
         expression {
           assert ExpireStreamAllocation.sessionId == StreamAllocation.sessionId
           assert ExpireStreamAllocation.workerId == StreamAllocation.workerId
@@ -1677,17 +1977,21 @@ domain ModelStreamingInference {
     slice StreamAllocationStatus {
       actor StreamingOperator
       readmodel StreamAllocationStatus[] {
+        capacityScope: UUID from StreamAllocationRequested.capacityScope
+        resources: StreamResourceRequirement from StreamAllocationRequested.resources
         access StreamingOwnerAccess
         allocationId: UUID id from StreamAllocationRequested.allocationId, StreamAllocationGranted.allocationId, StreamAllocationRejected.allocationId, StreamAllocationActivated.allocationId, StreamLeaseRenewed.allocationId, StreamCheckpointRecorded.allocationId, StreamingMetricsRecorded.allocationId, StreamAllocationReleaseRequested.allocationId, StreamAllocationReleased.allocationId, StreamAllocationExpired.allocationId, StreamAllocationReclaimed.allocationId
         sessionId: UUID query from StreamAllocationRequested.sessionId, StreamAllocationGranted.sessionId, StreamAllocationRejected.sessionId, StreamAllocationActivated.sessionId, StreamLeaseRenewed.sessionId, StreamCheckpointRecorded.sessionId, StreamingMetricsRecorded.sessionId, StreamAllocationReleaseRequested.sessionId, StreamAllocationReleased.sessionId, StreamAllocationExpired.sessionId, StreamAllocationReclaimed.sessionId
         callerScope: UUID from StreamAllocationRequested.callerScope, StreamAllocationGranted.callerScope, StreamAllocationRejected.callerScope, StreamAllocationActivated.callerScope, StreamLeaseRenewed.callerScope, StreamCheckpointRecorded.callerScope, StreamingMetricsRecorded.callerScope, StreamAllocationReleaseRequested.callerScope, StreamAllocationReleased.callerScope, StreamAllocationExpired.callerScope, StreamAllocationReclaimed.callerScope
         workerId: UUID? query from StreamAllocationGranted.workerId, StreamAllocationActivated.workerId, StreamLeaseRenewed.workerId, StreamCheckpointRecorded.workerId, StreamingMetricsRecorded.workerId, StreamAllocationReleaseRequested.workerId, StreamAllocationReleased.workerId, StreamAllocationExpired.workerId, StreamAllocationReclaimed.workerId
         resourcePoolKey: String? query from StreamAllocationGranted.resourcePoolKey
+        grant: StreamResourceGrant? from StreamAllocationGranted.grant
         allocationEpoch: Long? from StreamAllocationGranted.allocationEpoch, StreamAllocationActivated.allocationEpoch, StreamLeaseRenewed.allocationEpoch, StreamCheckpointRecorded.allocationEpoch, StreamingMetricsRecorded.allocationEpoch, StreamAllocationReleaseRequested.allocationEpoch, StreamAllocationReleased.allocationEpoch, StreamAllocationExpired.allocationEpoch, StreamAllocationReclaimed.allocationEpoch
         leaseRevision: Long? from StreamAllocationGranted.leaseRevision, StreamLeaseRenewed.leaseRevision
         leaseExpiresAt: DateTime? from StreamAllocationGranted.leaseExpiresAt, StreamLeaseRenewed.leaseExpiresAt
         rejectionReason: AllocationRejectionReason? from StreamAllocationRejected.rejectionReason
         checkpoint: StreamCheckpoint? from StreamCheckpointRecorded.checkpoint
+        checkpointRecordedAt: DateTime? from StreamCheckpointRecorded.checkpointRecordedAt
         state: StreamAllocation.State query generated
         subscribe StreamAllocationRequested
         subscribe StreamAllocationGranted
@@ -1713,6 +2017,7 @@ domain ModelStreamingInference {
         workerId: UUID from StreamAllocationActivated.workerId, StreamLeaseRenewed.workerId, StreamCheckpointRecorded.workerId, StreamingMetricsRecorded.workerId, StreamAllocationReleaseRequested.workerId, StreamAllocationReleased.workerId, StreamAllocationExpired.workerId, StreamAllocationReclaimed.workerId
         allocationEpoch: Long from StreamAllocationActivated.allocationEpoch, StreamLeaseRenewed.allocationEpoch, StreamCheckpointRecorded.allocationEpoch, StreamingMetricsRecorded.allocationEpoch, StreamAllocationReleaseRequested.allocationEpoch, StreamAllocationReleased.allocationEpoch, StreamAllocationExpired.allocationEpoch, StreamAllocationReclaimed.allocationEpoch
         metrics: StreamMetricsWindow? from StreamingMetricsRecorded.metrics
+        metricsRecordedAt: DateTime? from StreamingMetricsRecorded.metricsRecordedAt
         state: StreamAllocation.State query generated
         subscribe StreamAllocationActivated
         subscribe StreamLeaseRenewed
@@ -1739,9 +2044,14 @@ domain ModelStreamingInference {
       state Draft
       state Active
       state Disabled
+      state Retired
+      state Revoked
       slice DefineStreamingBinding
       slice ActivateStreamingBinding
       slice DisableStreamingBinding
+      slice SwitchStreamingBinding
+      slice RetireStreamingBinding
+      slice RevokeStreamingBinding
       slice StreamingBindingCatalog
     }
 
