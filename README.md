@@ -155,6 +155,8 @@ state effects remain unknown unless the model establishes their association.
 See [Business Modeling Semantics](docs/modeling-semantics.md) for composition
 rules, review meanings, and current expression boundaries.
 
+[Interaction and Execution](docs/interaction-execution.md) covers generated Axon5 and Refine result observation and the Axon5 execution runtime. [ModelInference integration](docs/model-inference-execution.md) describes post-commit dispatch and shared execution profiles.
+
 ## Journey Acceptance
 
 Open **Journey Acceptance** from the workspace header and select a saved model version.

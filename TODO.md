@@ -1,5 +1,12 @@
 # TODO List
 
+## Interaction 与 Execution
+
+- [x] [Interaction 公共运行时](docs/interaction-execution.md#2-interaction-生成器公共运行时)由 Axon5 和 Refine 生成器实现。支持全局、资源和单次调用策略，沿用现有语法与导出契约。
+- [x] 与生成器对齐 [Execution 运行时边界](docs/interaction-execution.md#3-execution-生成器公共运行时)。可靠交接、唤醒和资源隔离由生成器实现，不增加执行 DSL。
+- [ ] P3 记录级订阅和跨副本提示分发，见 es-code-generator 的 TODO.md。保留原查询鉴权和实例内补查。
+- [ ] P3 评审 [ModelInference 接入](docs/model-inference-execution.md)。Axon5 已复用原任务与队列，后续按业务需要评审服务等级快照及历史迁移。
+
 ## issues
 
 - 所有字段要有来源，ui、生成等

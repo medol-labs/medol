@@ -4,6 +4,8 @@
 
 业务只需一次直接调用时，可使用 [AI Integration](ai-integration.md) 或普通 port。需要固定模型版本、异步执行、取消、重试或保留结果历史时，可导入 ModelInference。影像检查、评分等级、人工审核和展示都由调用业务建模。
 
+Axon5 生成器已提供 [Execution 公共运行时](../interaction-execution.md#3-execution-生成器公共运行时)，复用现有推理任务和工作表。调用方可使用 [Interaction](../interaction-execution.md#2-interaction-生成器公共运行时) 等待推理任务或业务验收结果。[推理接入方案](../model-inference-execution.md) 中的业务分级仍是设计提案。
+
 ## 可选的模型服务目录
 
 同部署导入 [ModelIntegration](model-integration.md#与-modelinference-衔接) 后，CodegenModel 的 `modelIntegration.deployments[].inference` 描述如何通过目录解析现有 DefineBinding 的参数、按 attemptId 关联执行、选择同步或异步动作以及在哪些事件冻结路由。需要限定接入方时，在 `extend Models` 中声明 `provider inferenceBinding from ModelInference.DefineBinding {}`，Models 为目录别名。目录修订和业务 schemaDigest 分别管理。
@@ -50,7 +52,27 @@ medol:
         token: ${SCORING_TOKEN:}
 ```
 
-默认使用独立的 Spring 调度线程，避免耗时推理阻塞其他定时任务。工作线程默认跟随 `spring.flyway.enabled`，未配置时启用。使用外部迁移工具时先创建队列表，再显式设置 `medol.inference.worker-enabled=true`。暂停消费可设置为 false，已提交的排队事件仍会写入数据库。
+默认使用独立于 Spring 定时任务的公共执行线程池。内置 default 配置采用 QUEUED、并发 1，提交和控制共用一个领取入口。工作线程默认跟随 `spring.flyway.enabled`，未配置时启用。使用外部迁移工具时先创建队列表，再显式设置 `medol.inference.worker-enabled=true`。暂停消费可设置为 false，已提交的排队事件仍会写入数据库。
+
+### 即时执行与隔离
+
+使用新版 Axon5 生成器重新生成 Skeleton 后，可将以下配置合并到应用的 Spring 配置。无需修改 MEDOL 或工作表。提交动作使用 fast，取消、观察和已发送工作的恢复使用 control。两个名称引用独立线程池，并发数按应用实例计算。
+
+```yaml
+medol:
+  execution:
+    profiles:
+      fast: { dispatch: IMMEDIATE, concurrency: 2 }
+      control: { dispatch: IMMEDIATE, concurrency: 1 }
+  inference:
+    execution: { submit: fast, control: control }
+```
+
+IMMEDIATE 在工作项写事务提交后唤醒执行器，回滚不唤醒。QUEUED 依赖周期扫描。两种路径共用领取、租约、发送意图和回执恢复。信号仅在进程内传递，丢失时由扫描补偿。可在各 profile 设置正整数 `poll-ms` 覆盖 `medol.inference.poll-ms`。只配置 submit 时，control 仍使用 default。未知配置引用或非正并发会阻止运行时启动。
+
+即时唤醒不改变 SYNC、ASYNC 的远端协议，也不会自动改变浏览器的等待方式。部署层同时服务批量和交互请求时，本版按动作统一配置，不支持按用户传入的等级切换。
+
+### HTTP 协议
 
 内置 HTTP Provider 向基址下的 `/submit`、`/observe`、`/cancel` 发送 JSON POST。三个接口均传 taskId、attemptId、operation、modelVersion 和 executionMode，已受理时附 executionId。仅提交时传 input。幂等键为 `Idempotency-Key: <attemptId>-<action>`。配置 token 时发送 Bearer 令牌。服务端需支持按 attemptId 核对未知提交，即使尚未返回 executionId。
 
@@ -154,7 +176,7 @@ assert InferenceTask.attemptNo < InferenceTask.maxAttempts
 
 DispatchInference、DispatchCancellation 和 ObserveDueInferences 的 port 分别产生 InferenceDispatchQueued、InferenceCancellationQueued 和 InferenceScanQueued。前两条命令分别显式保持 Submitting 和 Cancelling，生成器在调用端口前检查阶段和尝试标识。扫描命令不改变单个任务。worker 提交、观察、取消远端任务后，再根据回执调用上表的状态命令。定时扫描独立于四条 automation。
 
-Axon5 在排队事件提交后写入 `medol_inference_work`，按 taskId 和 attemptId 去重。工作线程每轮最多领取 16 项，检查任务状态和尝试标识后持租约执行。发送前持久化动作，收到回执后先保存再发状态命令。进程中断后，已保存的回执可重新处理，已发送且无回执的尝试只做核对。自动化与队列处理器禁止重放。工作线程默认定期轮询，Scheduling 可额外触发扫描并唤醒待观察项，按 occurrenceId 去重。
+Axon5 在排队事件提交后写入 `medol_inference_work`，按 taskId 和 attemptId 去重。每个执行线程每轮最多领取 16 项，检查任务状态和尝试标识后持租约执行。发送前持久化动作，收到回执后先保存再发状态命令。进程中断后，已保存的回执可重新处理，已发送且无回执的尝试只做核对。自动化与队列处理器禁止重放。工作线程默认定期轮询，Scheduling 可额外触发扫描并唤醒待观察项，按 occurrenceId 去重。
 
 首次启用需运行 Flyway 迁移 `V2026121501__inference_queue.sql`。目录和请求使用新增的 Axon 事件标签 `inferenceCatalog` 与 `inferenceRequest`。已有试验数据的部署需先评估旧事件标签回填和在途任务迁移，重新投影不会自动补标签。
 
@@ -225,4 +247,4 @@ InferenceAdministrator、InferenceCaller、InferenceOperator 和 InferenceWorker
 
 ## 验证
 
-在 medol 根目录运行 `node --import tsx --test src/lib/modelInference.test.ts`。测试覆盖导入、状态路径、规格导出、快照映射、调度绑定、自动化和权限元数据。在生成的 Axon5 工程运行 `./mvnw test`。InferenceRuntimeTest 覆盖契约、去重、租约恢复及本地 HTTP 协议。仅包含推理上下文的部署还生成 InferenceFlowTest，使用测试 Provider 和内存事件存储验证从注册到查询结果的流程。生产部署仍需针对真实模型服务、并发竞争、数据库恢复和权限隔离进行联调。
+在 medol 根目录运行 `node --import tsx --test src/lib/modelInference.test.ts`。测试覆盖导入、状态路径、规格导出、快照映射、调度绑定、自动化和权限元数据。在生成的 Axon5 工程运行 `./mvnw test`。ExecutionRuntimeTest 覆盖事务提交与回滚、资源隔离、并发上限及扫描恢复。InferenceRuntimeTest 覆盖契约、去重、租约恢复及本地 HTTP 协议。仅包含推理上下文或推理与模型目录的部署还生成 InferenceFlowTest，使用测试 Provider 和内存事件存储验证从注册到查询结果的流程。生产部署仍需针对真实模型服务、并发竞争、数据库恢复和权限隔离进行联调。
