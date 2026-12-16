@@ -64,21 +64,29 @@ medol:
 
 ### 即时执行与隔离
 
-使用新版 Axon5 生成器重新生成 Skeleton 后，可将以下配置合并到应用的 Spring 配置。无需修改 MEDOL 或工作表。提交动作使用 fast，取消、观察和已发送工作的恢复使用 control。两个名称引用独立线程池，并发数按应用实例计算。
+新版 Axon5 生成器按任务创建时确定的 serviceClass 分配提交工作。观察、取消和已发出请求的恢复使用 control。以下数值只用于演示，部署时应根据模型服务容量和业务流量设定。
 
 ```yaml
 medol:
   execution:
     profiles:
-      fast: { dispatch: IMMEDIATE, concurrency: 2 }
+      fast: { dispatch: IMMEDIATE, concurrency: 2, poll-ms: 100 }
+      background: { dispatch: QUEUED, concurrency: 1, poll-ms: 500 }
       control: { dispatch: IMMEDIATE, concurrency: 1 }
   inference:
-    execution: { submit: fast, control: control }
+    execution: { submit: background, interactive: fast, batch: background, control: control }
+    limits:
+      interactive: { per-second: 10, max-in-flight: 2 }
+      batch: { per-second: 2, max-in-flight: 1 }
 ```
 
-IMMEDIATE 在工作项写事务提交后唤醒执行器，回滚不唤醒。QUEUED 依赖周期扫描。两种路径共用领取、租约、发送意图和回执恢复。信号仅在进程内传递，丢失时由扫描补偿。可在各 profile 设置正整数 `poll-ms` 覆盖 `medol.inference.poll-ms`。只配置 submit 时，control 仍使用 default。未知配置引用或非正并发会阻止运行时启动。
+每个 profile 对应一个本实例线程池。两个等级未指定 profile 时各自沿用 submit，submit 和 control 默认使用 default。共用同一个 profile 就会共用线程。IMMEDIATE 在工作项写事务提交后唤醒执行器，QUEUED 依赖周期扫描。`poll-ms` 覆盖 `medol.inference.poll-ms`，也决定错过唤醒或限流后补查的频率。等级与 SYNC、ASYNC 协议以及浏览器等待方式相互独立。
 
-即时唤醒不改变 SYNC、ASYNC 的远端协议，也不会自动改变浏览器的等待方式。当前工作队列按提交和控制动作调度，两种任务等级共用提交资源。标记为 INTERACTIVE 不保证优先执行或达到某个延迟目标。
+同一数据库的所有 Worker 应使用相同配额。每个等级独立核算，所有模型和调用者共用该等级的额度。per-second 统计最近一秒获准发送的尝试数，max-in-flight 统计已获准发送但工作项尚未结束的尝试数。未设置或为 0 表示关闭对应限制，负数会阻止 Worker 启动。数据库在提交前锁定对应等级的记录，核对两项配额并记录发送意图后提交事务，调用模型期间不持锁。异步受理、提交结果不明和取消中的尝试继续占用名额，直到队列核对完成。控制动作不消耗提交额度。
+
+同级工作先按到期时间、再按入队序号领取。限额用完时保留待提交工作，不消耗新的尝试次数，原截止时间继续生效。不可用的下游可能长时间占满在途名额，部署时应监控各等级积压和未确认尝试。独立线程池和配额不保证下游 GPU 资源独占。
+
+升级时先停止旧 Worker，应用 `V2026121602__inference_admission.sql` 后再启动新版。迁移保留原工作项、租约、回执和到期时间，旧在途尝试保守计入 BATCH。待提交项的等级若与冻结任务不同，将在发送前重新路由。不要让不检查配额的旧 Worker 和新版同时消费。
 
 ### HTTP 协议
 
