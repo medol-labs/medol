@@ -274,7 +274,7 @@ test('streaming declarations reject missing, spoofed, remote or malformed provid
 test('streaming catalogs preserve immutable snapshots and independent lifecycles without a directory', () => {
   const m = build(streaming);
   assert.equal(m.modelIntegration, undefined);
-  assert.equal(m.slices.length, 25);
+  assert.equal(m.slices.length, 38);
   for (const [concept, paths, events] of [
     ['StreamingCapability', ['->Draft','Draft->Enabled','Disabled->Enabled','Enabled->Disabled'], ['Defined','Enabled','Disabled']],
     ['StreamingBinding', ['->Draft','Draft->Active','Active->Disabled'], ['Defined','Activated','Disabled']]
@@ -332,5 +332,37 @@ test('streaming sessions pin an authorized binding and fence control acknowledge
     for (const field of ['sessionId','controlRevision','callerScope']) {
       assert.equal(view.fields.find(f => f.name === field)?.source?.from?.length,15);
     }
+  }
+});
+
+test('stream allocations fence workers, preserve lease revisions and isolate owner telemetry', () => {
+  const model = build(['import data-access', streaming].join('\n'));
+  const edges = model.transitions.filter(t => t.owner.name === 'StreamAllocation');
+  const sources = (to: string) => edges.filter(t => t.to === to).flatMap(t => t.fromStates ?? [t.from]);
+  assert.deepEqual(sources('Granted'), ['Requested']);
+  assert.deepEqual(sources('Rejected'), ['Requested']);
+  assert.deepEqual(sources('Expired'), ['Granted','Active','Releasing']);
+  assert.deepEqual(sources('Released'), ['Releasing']);
+  assert.deepEqual(sources('Reclaimed'), ['Expired']);
+  assert(!edges.some(t => (t.fromStates ?? [t.from]).some(state => ['Rejected','Released','Reclaimed'].includes(state ?? ''))));
+  const slices = model.slices.filter(s => s.concepts?.includes('StreamAllocation'));
+  assert.equal(slices.length, 13);
+  for (const s of slices.filter(s => s.commands[0]?.fields.some(f => f.name === 'workerId') && s.name !== 'GrantStreamAllocation')) {
+    const checks = s.specifications.flatMap(spec => spec.expressions ?? []);
+    for (const name of ['sessionId','workerId','allocationEpoch']) {
+      assert(checks.includes('assert ' + s.name + '.' + name + ' == StreamAllocation.' + name));
+    }
+    if (['RenewStreamLease','ExpireStreamAllocation'].includes(s.name)) {
+      assert(checks.includes('assert ' + s.name + '.expectedLeaseRevision == StreamAllocation.leaseRevision'));
+    }
+  }
+  const renewal = slices.find(s => s.name === 'RenewStreamLease')!.events[0];
+  assert.deepEqual(renewal.fields.find(f => f.name === 'leaseRevision')?.source?.calculation, {kind:'increment',by:1});
+  for (const [name,field,type] of [['StreamAllocationStatus','checkpoint','StreamCheckpoint'],
+    ['StreamingInferenceMetrics','metrics','StreamMetricsWindow']]) {
+    const view = slices.find(s => s.name === name)!.readmodels[0];
+    assert.equal(view.accessPolicy,'StreamingOwnerAccess');
+    assert.equal(view.fields.find(f => f.name === field)?.type,type);
+    assert(view.fields.some(f => f.name === 'callerScope'));
   }
 });

@@ -1065,6 +1065,666 @@ domain ModelStreamingInference {
       }
     }
 
+    enum AllocationRejectionReason {
+      NO_CAPACITY
+      INCOMPATIBLE_WORKER
+      ALLOCATION_TIMEOUT
+      SESSION_CLOSED
+    }
+
+    value StreamCheckpoint {
+      streamEpoch: Long
+      lastAcceptedSequence: Long
+      lastProcessedSequence: Long
+      lastDeliveredSequence: Long
+      checkpointAt: DateTime
+    }
+
+    value StreamMetricsWindow {
+      streamEpoch: Long
+      windowStartedAt: DateTime
+      windowEndedAt: DateTime
+      inputFrames: Long
+      processedFrames: Long
+      deliveredFrames: Long
+      droppedFrames: Long
+      expiredResults: Long
+      rejectedResults: Long
+      queueDepth: Int
+      inFlightFrames: Int
+      inferenceP50Ms: Long?
+      inferenceP95Ms: Long?
+      endToEndP95Ms: Long?
+      reconnectCount: Long
+      lastFrameAt: DateTime?
+      lastResultAt: DateTime?
+    }
+
+    note "One allocation per session. Only the trusted allocator can grant capacity and assign a positive fencing epoch. Scope worker authority by session, allocation, worker and epoch. An expired allocation cannot be renewed or reassigned."
+    note "Persist only lease extensions, recovery checkpoints and coarse non-overlapping metric windows. Transport heartbeats, frame payloads and individual timings stay outside the event store. All timestamps are UTC."
+    risk "Timeout scanning must compare the current lease revision and deadline. Expiry fences the worker immediately. Confirm physical release or reclamation before recycling capacity. Replay must never allocate or release physical resources."
+
+    slice RequestStreamAllocation {
+      actor StreamingWorker
+      startsLifecycle
+      automation OpenStreamAllocation {
+        on SessionAllocationRequested
+        emits RequestStreamAllocation
+      }
+      command RequestStreamAllocation {
+        allocationId: UUID id from SessionAllocationRequested.allocationId
+        sessionId: UUID from SessionAllocationRequested.sessionId
+        callerScope: UUID from SessionAllocationRequested.callerScope
+      }
+      event StreamAllocationRequested {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID
+      }
+      state Requested
+      specification "RequestStreamAllocation contract" {
+        rule """Accept only the matching session request while it is allocating. Deduplicate redelivery by allocation ID. Ignore requests superseded by session shutdown."""
+        scenario "Success" {
+          when RequestStreamAllocation
+          then StreamAllocationRequested
+        }
+      }
+    }
+
+    slice GrantStreamAllocation {
+      actor StreamingWorker
+      reactsTo StreamAllocationRequested
+      command GrantStreamAllocation {
+        allocationId: UUID id
+        sessionId: UUID
+        workerId: UUID
+        allocationEpoch: Long
+        resourcePoolKey: String
+        leaseExpiresAt: DateTime
+      }
+      event StreamAllocationGranted {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        workerId: UUID
+        allocationEpoch: Long
+        resourcePoolKey: String
+        leaseExpiresAt: DateTime
+        leaseRevision: Long derived = 1
+      }
+      state Granted
+      specification "GrantStreamAllocation contract" {
+        rule """Require an authoritative capacity reservation, a nonblank resource pool, an allocator-issued epoch and a future lease deadline. Reject grants after the session leaves Allocating."""
+        expression {
+          assert GrantStreamAllocation.allocationEpoch > 0
+        }
+        scenario "Success" {
+          given StreamAllocationRequested
+          when GrantStreamAllocation { allocationEpoch = 1 }
+          then StreamAllocationGranted
+        }
+        scenario "Invalid epoch" {
+          given StreamAllocationRequested
+          when GrantStreamAllocation { allocationEpoch = 0 }
+          then reject "Invalid epoch"
+        }
+      }
+    }
+
+    slice RejectStreamAllocation {
+      actor StreamingWorker
+      reactsTo StreamAllocationRequested
+      command RejectStreamAllocation {
+        allocationId: UUID id
+        sessionId: UUID
+        rejectionReason: AllocationRejectionReason
+      }
+      event StreamAllocationRejected {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        rejectionReason: AllocationRejectionReason
+      }
+      state Rejected
+      specification "RejectStreamAllocation contract" {
+        rule """Record a sanitized rejection without reserving capacity. Fail a still allocating session. A closed session may discard its pending request."""
+        expression {
+          assert RejectStreamAllocation.sessionId == StreamAllocation.sessionId
+        }
+        scenario "Success" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          when RejectStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" }
+          then StreamAllocationRejected
+        }
+        scenario "Stale sessionId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          when RejectStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000002" }
+          then reject "Stale sessionId"
+        }
+      }
+    }
+
+    slice ActivateStreamAllocation {
+      actor StreamingWorker
+      reactsTo StreamAllocationGranted
+      command ActivateStreamAllocation {
+        allocationId: UUID id
+        sessionId: UUID
+        workerId: UUID
+        allocationEpoch: Long
+      }
+      event StreamAllocationActivated {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        workerId: UUID
+        allocationEpoch: Long
+      }
+      state Active
+      specification "ActivateStreamAllocation contract" {
+        rule """Require the current worker and an unexpired grant before confirming readiness."""
+        expression {
+          assert ActivateStreamAllocation.sessionId == StreamAllocation.sessionId
+          assert ActivateStreamAllocation.workerId == StreamAllocation.workerId
+          assert ActivateStreamAllocation.allocationEpoch == StreamAllocation.allocationEpoch
+        }
+        scenario "Success" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ActivateStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then StreamAllocationActivated
+        }
+        scenario "Stale sessionId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ActivateStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000002" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then reject "Stale sessionId"
+        }
+        scenario "Stale workerId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ActivateStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000002" allocationEpoch = 1 }
+          then reject "Stale workerId"
+        }
+        scenario "Stale allocationEpoch" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ActivateStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 2 }
+          then reject "Stale allocationEpoch"
+        }
+      }
+    }
+
+    slice RenewStreamLease {
+      actor StreamingWorker
+      reactsTo StreamAllocationActivated
+      reactsTo StreamLeaseRenewed
+      reactsTo StreamCheckpointRecorded
+      reactsTo StreamingMetricsRecorded
+      command RenewStreamLease {
+        allocationId: UUID id
+        sessionId: UUID
+        workerId: UUID
+        allocationEpoch: Long
+        expectedLeaseRevision: Long
+        leaseExpiresAt: DateTime
+      }
+      event StreamLeaseRenewed {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        workerId: UUID
+        allocationEpoch: Long
+        leaseExpiresAt: DateTime
+        leaseRevision: Long derived = StreamAllocation.leaseRevision + 1
+      }
+      state Active
+      specification "RenewStreamLease contract" {
+        rule """Compare worker, allocation epoch and lease revision. Extend only a live lease and never shorten the deadline. Do not renew during shutdown."""
+        expression {
+          assert RenewStreamLease.sessionId == StreamAllocation.sessionId
+          assert RenewStreamLease.workerId == StreamAllocation.workerId
+          assert RenewStreamLease.allocationEpoch == StreamAllocation.allocationEpoch
+          assert RenewStreamLease.expectedLeaseRevision == StreamAllocation.leaseRevision
+        }
+        scenario "Success" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RenewStreamLease { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 expectedLeaseRevision = 1 }
+          then StreamLeaseRenewed
+        }
+        scenario "Stale sessionId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RenewStreamLease { sessionId = "00000000-0000-4000-8000-000000000002" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 expectedLeaseRevision = 1 }
+          then reject "Stale sessionId"
+        }
+        scenario "Stale workerId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RenewStreamLease { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000002" allocationEpoch = 1 expectedLeaseRevision = 1 }
+          then reject "Stale workerId"
+        }
+        scenario "Stale allocationEpoch" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RenewStreamLease { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 2 expectedLeaseRevision = 1 }
+          then reject "Stale allocationEpoch"
+        }
+        scenario "Stale leaseRevision" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RenewStreamLease { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 expectedLeaseRevision = 2 }
+          then reject "Stale leaseRevision"
+        }
+      }
+    }
+
+    slice RecordStreamCheckpoint {
+      actor StreamingWorker
+      reactsTo StreamAllocationActivated
+      reactsTo StreamLeaseRenewed
+      reactsTo StreamCheckpointRecorded
+      reactsTo StreamingMetricsRecorded
+      command RecordStreamCheckpoint {
+        allocationId: UUID id
+        sessionId: UUID
+        workerId: UUID
+        allocationEpoch: Long
+        checkpoint: StreamCheckpoint
+      }
+      event StreamCheckpointRecorded {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        workerId: UUID
+        allocationEpoch: Long
+        checkpoint: StreamCheckpoint
+      }
+      state Active
+      specification "RecordStreamCheckpoint contract" {
+        rule """Accept recovery boundaries only from the live owner and current input epoch. Sequences are nonnegative and delivered cannot exceed processed or accepted. Reject regressions within an epoch."""
+        expression {
+          assert RecordStreamCheckpoint.sessionId == StreamAllocation.sessionId
+          assert RecordStreamCheckpoint.workerId == StreamAllocation.workerId
+          assert RecordStreamCheckpoint.allocationEpoch == StreamAllocation.allocationEpoch
+        }
+        scenario "Success" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RecordStreamCheckpoint { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then StreamCheckpointRecorded
+        }
+        scenario "Stale sessionId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RecordStreamCheckpoint { sessionId = "00000000-0000-4000-8000-000000000002" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then reject "Stale sessionId"
+        }
+        scenario "Stale workerId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RecordStreamCheckpoint { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000002" allocationEpoch = 1 }
+          then reject "Stale workerId"
+        }
+        scenario "Stale allocationEpoch" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RecordStreamCheckpoint { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 2 }
+          then reject "Stale allocationEpoch"
+        }
+      }
+    }
+
+    slice RecordStreamingMetrics {
+      actor StreamingWorker
+      reactsTo StreamAllocationActivated
+      reactsTo StreamLeaseRenewed
+      reactsTo StreamCheckpointRecorded
+      reactsTo StreamingMetricsRecorded
+      command RecordStreamingMetrics {
+        allocationId: UUID id
+        sessionId: UUID
+        workerId: UUID
+        allocationEpoch: Long
+        metrics: StreamMetricsWindow
+      }
+      event StreamingMetricsRecorded {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        workerId: UUID
+        allocationEpoch: Long
+        metrics: StreamMetricsWindow
+      }
+      state Active
+      specification "RecordStreamingMetrics contract" {
+        rule """Accept only non-overlapping UTC windows for the current input epoch. Reject invalid counters, impossible buffer occupancy and inconsistent latency percentiles. Omit unavailable timing measurements."""
+        expression {
+          assert RecordStreamingMetrics.sessionId == StreamAllocation.sessionId
+          assert RecordStreamingMetrics.workerId == StreamAllocation.workerId
+          assert RecordStreamingMetrics.allocationEpoch == StreamAllocation.allocationEpoch
+        }
+        scenario "Success" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RecordStreamingMetrics { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then StreamingMetricsRecorded
+        }
+        scenario "Stale sessionId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RecordStreamingMetrics { sessionId = "00000000-0000-4000-8000-000000000002" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then reject "Stale sessionId"
+        }
+        scenario "Stale workerId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RecordStreamingMetrics { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000002" allocationEpoch = 1 }
+          then reject "Stale workerId"
+        }
+        scenario "Stale allocationEpoch" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationActivated { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when RecordStreamingMetrics { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 2 }
+          then reject "Stale allocationEpoch"
+        }
+      }
+    }
+
+    slice ReleaseStreamAllocation {
+      actor StreamingWorker
+      reactsTo StreamAllocationGranted
+      reactsTo StreamAllocationActivated
+      reactsTo StreamLeaseRenewed
+      reactsTo StreamCheckpointRecorded
+      reactsTo StreamingMetricsRecorded
+      command ReleaseStreamAllocation {
+        allocationId: UUID id
+        sessionId: UUID
+        workerId: UUID
+        allocationEpoch: Long
+      }
+      event StreamAllocationReleaseRequested {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        workerId: UUID
+        allocationEpoch: Long
+      }
+      state Releasing
+      specification "ReleaseStreamAllocation contract" {
+        rule """Fence further work after stop or failure and request release of the matching grant. Use expiry for abandoned resources."""
+        expression {
+          assert ReleaseStreamAllocation.sessionId == StreamAllocation.sessionId
+          assert ReleaseStreamAllocation.workerId == StreamAllocation.workerId
+          assert ReleaseStreamAllocation.allocationEpoch == StreamAllocation.allocationEpoch
+        }
+        scenario "Success" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ReleaseStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then StreamAllocationReleaseRequested
+        }
+        scenario "Stale sessionId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ReleaseStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000002" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then reject "Stale sessionId"
+        }
+        scenario "Stale workerId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ReleaseStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000002" allocationEpoch = 1 }
+          then reject "Stale workerId"
+        }
+        scenario "Stale allocationEpoch" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ReleaseStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 2 }
+          then reject "Stale allocationEpoch"
+        }
+      }
+    }
+
+    slice ConfirmStreamAllocationReleased {
+      actor StreamingWorker
+      reactsTo StreamAllocationReleaseRequested
+      command ConfirmStreamAllocationReleased {
+        allocationId: UUID id
+        sessionId: UUID
+        workerId: UUID
+        allocationEpoch: Long
+      }
+      event StreamAllocationReleased {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        workerId: UUID
+        allocationEpoch: Long
+      }
+      state Released
+      specification "ConfirmStreamAllocationReleased contract" {
+        rule """Require trusted confirmation that the resource was returned. Never restore a released lease."""
+        expression {
+          assert ConfirmStreamAllocationReleased.sessionId == StreamAllocation.sessionId
+          assert ConfirmStreamAllocationReleased.workerId == StreamAllocation.workerId
+          assert ConfirmStreamAllocationReleased.allocationEpoch == StreamAllocation.allocationEpoch
+        }
+        scenario "Success" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationReleaseRequested { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when ConfirmStreamAllocationReleased { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then StreamAllocationReleased
+        }
+        scenario "Stale sessionId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationReleaseRequested { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when ConfirmStreamAllocationReleased { sessionId = "00000000-0000-4000-8000-000000000002" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then reject "Stale sessionId"
+        }
+        scenario "Stale workerId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationReleaseRequested { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when ConfirmStreamAllocationReleased { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000002" allocationEpoch = 1 }
+          then reject "Stale workerId"
+        }
+        scenario "Stale allocationEpoch" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationReleaseRequested { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when ConfirmStreamAllocationReleased { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 2 }
+          then reject "Stale allocationEpoch"
+        }
+      }
+    }
+
+    slice ExpireStreamAllocation {
+      actor StreamingWorker
+      reactsTo StreamAllocationGranted
+      reactsTo StreamAllocationActivated
+      reactsTo StreamLeaseRenewed
+      reactsTo StreamCheckpointRecorded
+      reactsTo StreamingMetricsRecorded
+      reactsTo StreamAllocationReleaseRequested
+      command ExpireStreamAllocation {
+        allocationId: UUID id
+        sessionId: UUID
+        workerId: UUID
+        allocationEpoch: Long
+        expectedLeaseRevision: Long
+      }
+      event StreamAllocationExpired {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        workerId: UUID
+        allocationEpoch: Long
+      }
+      state Expired
+      specification "ExpireStreamAllocation contract" {
+        rule """Require the current lease revision and an elapsed deadline. Fence the worker and fail any nonterminal session. Retain capacity until reclamation is confirmed."""
+        expression {
+          assert ExpireStreamAllocation.sessionId == StreamAllocation.sessionId
+          assert ExpireStreamAllocation.workerId == StreamAllocation.workerId
+          assert ExpireStreamAllocation.allocationEpoch == StreamAllocation.allocationEpoch
+          assert ExpireStreamAllocation.expectedLeaseRevision == StreamAllocation.leaseRevision
+        }
+        scenario "Success" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ExpireStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 expectedLeaseRevision = 1 }
+          then StreamAllocationExpired
+        }
+        scenario "Stale sessionId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ExpireStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000002" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 expectedLeaseRevision = 1 }
+          then reject "Stale sessionId"
+        }
+        scenario "Stale workerId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ExpireStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000002" allocationEpoch = 1 expectedLeaseRevision = 1 }
+          then reject "Stale workerId"
+        }
+        scenario "Stale allocationEpoch" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ExpireStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 2 expectedLeaseRevision = 1 }
+          then reject "Stale allocationEpoch"
+        }
+        scenario "Stale leaseRevision" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          when ExpireStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 expectedLeaseRevision = 2 }
+          then reject "Stale leaseRevision"
+        }
+      }
+    }
+
+    slice ReclaimStreamAllocation {
+      actor StreamingWorker
+      reactsTo StreamAllocationExpired
+      command ReclaimStreamAllocation {
+        allocationId: UUID id
+        sessionId: UUID
+        workerId: UUID
+        allocationEpoch: Long
+      }
+      event StreamAllocationReclaimed {
+        allocationId: UUID id
+        sessionId: UUID
+        callerScope: UUID from StreamAllocationRequested.callerScope
+        workerId: UUID
+        allocationEpoch: Long
+      }
+      state Reclaimed
+      specification "ReclaimStreamAllocation contract" {
+        rule """Confirm the expired resource has been reclaimed by the allocator exactly once. Never treat timeout alone as proof of cleanup."""
+        expression {
+          assert ReclaimStreamAllocation.sessionId == StreamAllocation.sessionId
+          assert ReclaimStreamAllocation.workerId == StreamAllocation.workerId
+          assert ReclaimStreamAllocation.allocationEpoch == StreamAllocation.allocationEpoch
+        }
+        scenario "Success" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationExpired { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when ReclaimStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then StreamAllocationReclaimed
+        }
+        scenario "Stale sessionId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationExpired { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when ReclaimStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000002" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          then reject "Stale sessionId"
+        }
+        scenario "Stale workerId" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationExpired { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when ReclaimStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000002" allocationEpoch = 1 }
+          then reject "Stale workerId"
+        }
+        scenario "Stale allocationEpoch" {
+          given StreamAllocationRequested { sessionId = "00000000-0000-4000-8000-000000000001" }
+          given StreamAllocationGranted { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 leaseRevision = 1 }
+          given StreamAllocationExpired { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 1 }
+          when ReclaimStreamAllocation { sessionId = "00000000-0000-4000-8000-000000000001" workerId = "00000000-0000-4000-8000-000000000001" allocationEpoch = 2 }
+          then reject "Stale allocationEpoch"
+        }
+      }
+    }
+
+    slice StreamAllocationStatus {
+      actor StreamingOperator
+      readmodel StreamAllocationStatus[] {
+        access StreamingOwnerAccess
+        allocationId: UUID id from StreamAllocationRequested.allocationId, StreamAllocationGranted.allocationId, StreamAllocationRejected.allocationId, StreamAllocationActivated.allocationId, StreamLeaseRenewed.allocationId, StreamCheckpointRecorded.allocationId, StreamingMetricsRecorded.allocationId, StreamAllocationReleaseRequested.allocationId, StreamAllocationReleased.allocationId, StreamAllocationExpired.allocationId, StreamAllocationReclaimed.allocationId
+        sessionId: UUID query from StreamAllocationRequested.sessionId, StreamAllocationGranted.sessionId, StreamAllocationRejected.sessionId, StreamAllocationActivated.sessionId, StreamLeaseRenewed.sessionId, StreamCheckpointRecorded.sessionId, StreamingMetricsRecorded.sessionId, StreamAllocationReleaseRequested.sessionId, StreamAllocationReleased.sessionId, StreamAllocationExpired.sessionId, StreamAllocationReclaimed.sessionId
+        callerScope: UUID from StreamAllocationRequested.callerScope, StreamAllocationGranted.callerScope, StreamAllocationRejected.callerScope, StreamAllocationActivated.callerScope, StreamLeaseRenewed.callerScope, StreamCheckpointRecorded.callerScope, StreamingMetricsRecorded.callerScope, StreamAllocationReleaseRequested.callerScope, StreamAllocationReleased.callerScope, StreamAllocationExpired.callerScope, StreamAllocationReclaimed.callerScope
+        workerId: UUID? query from StreamAllocationGranted.workerId, StreamAllocationActivated.workerId, StreamLeaseRenewed.workerId, StreamCheckpointRecorded.workerId, StreamingMetricsRecorded.workerId, StreamAllocationReleaseRequested.workerId, StreamAllocationReleased.workerId, StreamAllocationExpired.workerId, StreamAllocationReclaimed.workerId
+        resourcePoolKey: String? query from StreamAllocationGranted.resourcePoolKey
+        allocationEpoch: Long? from StreamAllocationGranted.allocationEpoch, StreamAllocationActivated.allocationEpoch, StreamLeaseRenewed.allocationEpoch, StreamCheckpointRecorded.allocationEpoch, StreamingMetricsRecorded.allocationEpoch, StreamAllocationReleaseRequested.allocationEpoch, StreamAllocationReleased.allocationEpoch, StreamAllocationExpired.allocationEpoch, StreamAllocationReclaimed.allocationEpoch
+        leaseRevision: Long? from StreamAllocationGranted.leaseRevision, StreamLeaseRenewed.leaseRevision
+        leaseExpiresAt: DateTime? from StreamAllocationGranted.leaseExpiresAt, StreamLeaseRenewed.leaseExpiresAt
+        rejectionReason: AllocationRejectionReason? from StreamAllocationRejected.rejectionReason
+        checkpoint: StreamCheckpoint? from StreamCheckpointRecorded.checkpoint
+        state: StreamAllocation.State query generated
+        subscribe StreamAllocationRequested
+        subscribe StreamAllocationGranted
+        subscribe StreamAllocationRejected
+        subscribe StreamAllocationActivated
+        subscribe StreamLeaseRenewed
+        subscribe StreamCheckpointRecorded
+        subscribe StreamingMetricsRecorded
+        subscribe StreamAllocationReleaseRequested
+        subscribe StreamAllocationReleased
+        subscribe StreamAllocationExpired
+        subscribe StreamAllocationReclaimed
+      }
+    }
+
+    slice StreamingInferenceMetrics {
+      actor StreamingOperator
+      readmodel StreamingInferenceMetrics[] {
+        access StreamingOwnerAccess
+        allocationId: UUID id from StreamAllocationActivated.allocationId, StreamLeaseRenewed.allocationId, StreamCheckpointRecorded.allocationId, StreamingMetricsRecorded.allocationId, StreamAllocationReleaseRequested.allocationId, StreamAllocationReleased.allocationId, StreamAllocationExpired.allocationId, StreamAllocationReclaimed.allocationId
+        sessionId: UUID query from StreamAllocationActivated.sessionId, StreamLeaseRenewed.sessionId, StreamCheckpointRecorded.sessionId, StreamingMetricsRecorded.sessionId, StreamAllocationReleaseRequested.sessionId, StreamAllocationReleased.sessionId, StreamAllocationExpired.sessionId, StreamAllocationReclaimed.sessionId
+        callerScope: UUID from StreamAllocationActivated.callerScope, StreamLeaseRenewed.callerScope, StreamCheckpointRecorded.callerScope, StreamingMetricsRecorded.callerScope, StreamAllocationReleaseRequested.callerScope, StreamAllocationReleased.callerScope, StreamAllocationExpired.callerScope, StreamAllocationReclaimed.callerScope
+        workerId: UUID from StreamAllocationActivated.workerId, StreamLeaseRenewed.workerId, StreamCheckpointRecorded.workerId, StreamingMetricsRecorded.workerId, StreamAllocationReleaseRequested.workerId, StreamAllocationReleased.workerId, StreamAllocationExpired.workerId, StreamAllocationReclaimed.workerId
+        allocationEpoch: Long from StreamAllocationActivated.allocationEpoch, StreamLeaseRenewed.allocationEpoch, StreamCheckpointRecorded.allocationEpoch, StreamingMetricsRecorded.allocationEpoch, StreamAllocationReleaseRequested.allocationEpoch, StreamAllocationReleased.allocationEpoch, StreamAllocationExpired.allocationEpoch, StreamAllocationReclaimed.allocationEpoch
+        metrics: StreamMetricsWindow? from StreamingMetricsRecorded.metrics
+        state: StreamAllocation.State query generated
+        subscribe StreamAllocationActivated
+        subscribe StreamLeaseRenewed
+        subscribe StreamCheckpointRecorded
+        subscribe StreamingMetricsRecorded
+        subscribe StreamAllocationReleaseRequested
+        subscribe StreamAllocationReleased
+        subscribe StreamAllocationExpired
+        subscribe StreamAllocationReclaimed
+      }
+    }
+
     concept StreamingCapability {
       state Draft
       state Enabled
@@ -1116,6 +1776,30 @@ domain ModelStreamingInference {
       slice ConfirmSessionReleased
       slice StreamingSessionList
       slice StreamingSessionDetail
+    }
+
+    concept StreamAllocation {
+      state Requested
+      state Granted
+      state Rejected
+      state Active
+      state Releasing
+      state Released
+      state Expired
+      state Reclaimed
+      slice RequestStreamAllocation
+      slice GrantStreamAllocation
+      slice RejectStreamAllocation
+      slice ActivateStreamAllocation
+      slice RenewStreamLease
+      slice RecordStreamCheckpoint
+      slice RecordStreamingMetrics
+      slice ReleaseStreamAllocation
+      slice ConfirmStreamAllocationReleased
+      slice ExpireStreamAllocation
+      slice ReclaimStreamAllocation
+      slice StreamAllocationStatus
+      slice StreamingInferenceMetrics
     }
   }
 }
