@@ -261,3 +261,20 @@ test('legacy config retains event calculation syntax', () => {
   assert(text.includes('attemptNo: Long derived = InferenceTask.attemptNo + 1'));
   assert(text.includes('progressPercent: Int? derived = null'));
 });
+
+test('service class is server assigned, frozen across attempts and independent of provider mode', () => {
+  const { slices, valueTypes } = inferenceModel();
+  assert.deepEqual(valueTypes?.find(t => t.name === 'InferenceServiceClass')?.values, ['BATCH', 'INTERACTIVE']);
+  assert.deepEqual(valueTypes?.find(t => t.name === 'InferenceExecutionMode')?.values, ['SYNC', 'ASYNC']);
+  assert(!slices.flatMap(s => s.commands).some(c => c.fields.some(f => f.name === 'serviceClass')));
+  const events = slices.flatMap(s => s.events);
+  const field = (name: string) => events.find(e => e.name === name)?.fields.find(f => f.name === 'serviceClass');
+  assert(field('InferenceTaskCreated')?.portOutput);
+  for (const name of ['InferenceAttemptStarted', 'InferenceRetryStarted', 'InferenceDispatchQueued', 'InferenceCompleted']) {
+    assert.deepEqual(field(name)?.source, {kind: 'direct', from: ['InferenceTaskCreated.serviceClass']});
+  }
+  for (const name of ['InferenceTaskList', 'InferenceTaskDetail', 'InferenceAttemptHistory', 'InferenceObservationCatalog', 'InferenceResult']) {
+    assert(slices.flatMap(s => s.readmodels).find(v => v.name === name)?.fields.some(f =>
+      f.name === 'serviceClass' && f.type === 'InferenceServiceClass' && f.query), name);
+  }
+});

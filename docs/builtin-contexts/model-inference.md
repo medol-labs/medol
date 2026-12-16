@@ -54,6 +54,14 @@ medol:
 
 默认使用独立于 Spring 定时任务的公共执行线程池。内置 default 配置采用 QUEUED、并发 1，提交和控制共用一个领取入口。工作线程默认跟随 `spring.flyway.enabled`，未配置时启用。使用外部迁移工具时先创建队列表，再显式设置 `medol.inference.worker-enabled=true`。暂停消费可设置为 false，已提交的排队事件仍会写入数据库。
 
+### 任务等级
+
+每个任务在创建时确定一个 `InferenceServiceClass`。默认等级 `BATCH` 用于普通批处理，`INTERACTIVE` 用于服务端确认的交互请求。调用方仍只传 requestId、operation 和 inputJson。应用可注册一个 `InferenceServiceClassPolicy` Bean，根据已认证的调用者、业务申请和已验证的绑定判定等级。缺少业务策略时采用 BATCH。不要从输入 JSON 或客户端请求头直接读取等级。
+
+同一调用者重复提交相同 requestId 和输入时复用原任务。首次尝试、失败后的重试、派发和完成都从 InferenceTaskCreated 继承 serviceClass，回放时不执行策略。任务列表、详情、尝试历史、观察目录和推理结果支持按等级查询。
+
+升级时重新导出模型并生成工程。历史事件缺少 serviceClass 时按 BATCH 读取。Flyway 迁移 V2026121601 为已有投影表补列，存量记录按 BATCH 处理。旧版导出模型仍生成旧版创建接口，不启用分级。
+
 ### 即时执行与隔离
 
 使用新版 Axon5 生成器重新生成 Skeleton 后，可将以下配置合并到应用的 Spring 配置。无需修改 MEDOL 或工作表。提交动作使用 fast，取消、观察和已发送工作的恢复使用 control。两个名称引用独立线程池，并发数按应用实例计算。
@@ -70,7 +78,7 @@ medol:
 
 IMMEDIATE 在工作项写事务提交后唤醒执行器，回滚不唤醒。QUEUED 依赖周期扫描。两种路径共用领取、租约、发送意图和回执恢复。信号仅在进程内传递，丢失时由扫描补偿。可在各 profile 设置正整数 `poll-ms` 覆盖 `medol.inference.poll-ms`。只配置 submit 时，control 仍使用 default。未知配置引用或非正并发会阻止运行时启动。
 
-即时唤醒不改变 SYNC、ASYNC 的远端协议，也不会自动改变浏览器的等待方式。部署层同时服务批量和交互请求时，本版按动作统一配置，不支持按用户传入的等级切换。
+即时唤醒不改变 SYNC、ASYNC 的远端协议，也不会自动改变浏览器的等待方式。当前工作队列按提交和控制动作调度，两种任务等级共用提交资源。标记为 INTERACTIVE 不保证优先执行或达到某个延迟目标。
 
 ### HTTP 协议
 

@@ -6,6 +6,12 @@ domain ModelInference {
   default access InferenceCatalogAccess
 
   context ModelInference {
+    enum InferenceServiceClass {
+      BATCH
+      INTERACTIVE
+    }
+
+    note "The server assigns a service class once per task. Default to BATCH. Only trusted workloads qualify for INTERACTIVE. The service class is independent of the provider protocol."
     enum InferenceExecutionMode {
       SYNC
       ASYNC
@@ -308,10 +314,11 @@ domain ModelInference {
         maxAttempts: Long portOutput
         supportsCancellation: Boolean portOutput
         createdAt: DateTime portOutput
+        serviceClass: InferenceServiceClass portOutput
       }
       state Created
       specification "CreateInferenceTask contract" {
-        rule """Resolve the authenticated owner. Atomically reuse the original task for identical owner and request ID before selecting an enabled operation and active binding. Validate input and freeze its digest and binding."""
+        rule """Resolve the authenticated owner. Atomically reuse the original task for identical owner and request ID before selecting an enabled operation and active binding. Validate input and freeze its digest, binding and server-assigned service class. Reuse the original class for duplicate requests and all retries."""
         expression {
           assert CreateInferenceTask.operation != ""
         }
@@ -371,6 +378,7 @@ domain ModelInference {
         operation: String from InferenceTaskCreated.operation
         modelVersion: String from InferenceTaskCreated.modelVersion
         inputDigest: String from InferenceTaskCreated.inputDigest
+        serviceClass: InferenceServiceClass from InferenceTaskCreated.serviceClass
       }
       state Submitting
       specification "StartInferenceAttempt contract" {
@@ -412,6 +420,7 @@ domain ModelInference {
         operation: String from InferenceTaskCreated.operation
         modelVersion: String from InferenceTaskCreated.modelVersion
         inputDigest: String from InferenceTaskCreated.inputDigest
+        serviceClass: InferenceServiceClass from InferenceTaskCreated.serviceClass
       }
       state Submitting
       specification "RetryInference contract" {
@@ -663,6 +672,7 @@ domain ModelInference {
         maxAttempts: Long from InferenceTaskCreated.maxAttempts
         supportsCancellation: Boolean from InferenceTaskCreated.supportsCancellation
         createdAt: DateTime from InferenceTaskCreated.createdAt
+        serviceClass: InferenceServiceClass from InferenceTaskCreated.serviceClass
       }
       state Completed
       specification "CompleteInference contract" {
@@ -918,6 +928,7 @@ domain ModelInference {
       readmodel InferenceTaskList[] {
         access InferenceOwnerAccess
         taskId: UUID id from InferenceTaskCreated.taskId, InferenceAttemptStarted.taskId, InferenceRetryStarted.taskId, InferenceAccepted.taskId, InferenceSubmissionUnknown.taskId, InferenceCancellationUnknown.taskId, InferenceProgressRecorded.taskId, InferenceCompleted.taskId, InferenceFailed.taskId, CreatedInferenceCancelled.taskId, InferenceCancellationRequested.taskId, InferenceCancelled.taskId, InferenceCancellationDenied.taskId
+        serviceClass: InferenceServiceClass query from InferenceTaskCreated.serviceClass, InferenceAttemptStarted.serviceClass, InferenceRetryStarted.serviceClass, InferenceCompleted.serviceClass
         callerScope: UUID from InferenceTaskCreated.callerScope, InferenceAttemptStarted.callerScope, InferenceRetryStarted.callerScope, InferenceAccepted.callerScope, InferenceSubmissionUnknown.callerScope, InferenceCancellationUnknown.callerScope, InferenceProgressRecorded.callerScope, InferenceCompleted.callerScope, InferenceFailed.callerScope, CreatedInferenceCancelled.callerScope, InferenceCancellationRequested.callerScope, InferenceCancelled.callerScope, InferenceCancellationDenied.callerScope
         requestId: UUID query from InferenceTaskCreated.requestId, InferenceCompleted.requestId, InferenceFailed.requestId
         operation: String display query from InferenceTaskCreated.operation, InferenceAttemptStarted.operation, InferenceRetryStarted.operation, InferenceCompleted.operation, InferenceFailed.operation
@@ -963,6 +974,7 @@ domain ModelInference {
       readmodel InferenceTaskDetail[] {
         access InferenceOwnerAccess
         taskId: UUID id from InferenceTaskCreated.taskId, InferenceAttemptStarted.taskId, InferenceRetryStarted.taskId, InferenceAccepted.taskId, InferenceSubmissionUnknown.taskId, InferenceCancellationUnknown.taskId, InferenceProgressRecorded.taskId, InferenceCompleted.taskId, InferenceFailed.taskId, CreatedInferenceCancelled.taskId, InferenceCancellationRequested.taskId, InferenceCancelled.taskId, InferenceCancellationDenied.taskId
+        serviceClass: InferenceServiceClass query from InferenceTaskCreated.serviceClass, InferenceAttemptStarted.serviceClass, InferenceRetryStarted.serviceClass, InferenceCompleted.serviceClass
         callerScope: UUID from InferenceTaskCreated.callerScope, InferenceAttemptStarted.callerScope, InferenceRetryStarted.callerScope, InferenceAccepted.callerScope, InferenceSubmissionUnknown.callerScope, InferenceCancellationUnknown.callerScope, InferenceProgressRecorded.callerScope, InferenceCompleted.callerScope, InferenceFailed.callerScope, CreatedInferenceCancelled.callerScope, InferenceCancellationRequested.callerScope, InferenceCancelled.callerScope, InferenceCancellationDenied.callerScope
         requestId: UUID query from InferenceTaskCreated.requestId, InferenceCompleted.requestId, InferenceFailed.requestId
         operation: String display query from InferenceTaskCreated.operation, InferenceAttemptStarted.operation, InferenceRetryStarted.operation, InferenceCompleted.operation, InferenceFailed.operation
@@ -1007,6 +1019,7 @@ domain ModelInference {
         access InferenceOwnerAccess
         attemptId: UUID id from InferenceAttemptStarted.attemptId, InferenceRetryStarted.attemptId, InferenceAccepted.attemptId, InferenceSubmissionUnknown.attemptId, InferenceCancellationUnknown.attemptId, InferenceProgressRecorded.attemptId, InferenceCompleted.attemptId, InferenceFailed.attemptId, InferenceCancellationRequested.attemptId, InferenceCancelled.attemptId, InferenceCancellationDenied.attemptId
         taskId: UUID query from InferenceAttemptStarted.taskId, InferenceRetryStarted.taskId, InferenceAccepted.taskId, InferenceSubmissionUnknown.taskId, InferenceCancellationUnknown.taskId, InferenceProgressRecorded.taskId, InferenceCompleted.taskId, InferenceFailed.taskId, InferenceCancellationRequested.taskId, InferenceCancelled.taskId, InferenceCancellationDenied.taskId
+        serviceClass: InferenceServiceClass query from InferenceAttemptStarted.serviceClass, InferenceRetryStarted.serviceClass
         callerScope: UUID from InferenceAttemptStarted.callerScope, InferenceRetryStarted.callerScope, InferenceAccepted.callerScope, InferenceSubmissionUnknown.callerScope, InferenceCancellationUnknown.callerScope, InferenceProgressRecorded.callerScope, InferenceCompleted.callerScope, InferenceFailed.callerScope, InferenceCancellationRequested.callerScope, InferenceCancelled.callerScope, InferenceCancellationDenied.callerScope
         attemptNo: Long from InferenceAttemptStarted.attemptNo, InferenceRetryStarted.attemptNo, InferenceFailed.attemptNo
         startedAt: DateTime from InferenceAttemptStarted.startedAt, InferenceRetryStarted.startedAt
@@ -1040,6 +1053,7 @@ domain ModelInference {
         access InferenceOwnerAccess
         taskId: UUID id from InferenceCompleted.taskId
         attemptId: UUID from InferenceCompleted.attemptId
+        serviceClass: InferenceServiceClass query from InferenceCompleted.serviceClass
         callerScope: UUID from InferenceCompleted.callerScope
         operation: String display from InferenceCompleted.operation
         requestId: UUID query from InferenceCompleted.requestId
@@ -1062,6 +1076,7 @@ domain ModelInference {
         access InferenceOwnerAccess
         attemptId: UUID id from InferenceAttemptStarted.attemptId, InferenceRetryStarted.attemptId, InferenceAccepted.attemptId, InferenceSubmissionUnknown.attemptId, InferenceCancellationUnknown.attemptId, InferenceProgressRecorded.attemptId, InferenceCompleted.attemptId, InferenceFailed.attemptId, InferenceCancellationRequested.attemptId, InferenceCancelled.attemptId, InferenceCancellationDenied.attemptId
         taskId: UUID query from InferenceAttemptStarted.taskId, InferenceRetryStarted.taskId, InferenceAccepted.taskId, InferenceSubmissionUnknown.taskId, InferenceCancellationUnknown.taskId, InferenceProgressRecorded.taskId, InferenceCompleted.taskId, InferenceFailed.taskId, InferenceCancellationRequested.taskId, InferenceCancelled.taskId, InferenceCancellationDenied.taskId
+        serviceClass: InferenceServiceClass query from InferenceAttemptStarted.serviceClass, InferenceRetryStarted.serviceClass
         callerScope: UUID from InferenceAttemptStarted.callerScope, InferenceRetryStarted.callerScope, InferenceAccepted.callerScope, InferenceSubmissionUnknown.callerScope, InferenceCancellationUnknown.callerScope, InferenceProgressRecorded.callerScope, InferenceCompleted.callerScope, InferenceFailed.callerScope, InferenceCancellationRequested.callerScope, InferenceCancelled.callerScope, InferenceCancellationDenied.callerScope
         executionId: String? from InferenceRetryStarted.executionId, InferenceAccepted.executionId
         deadline: DateTime query from InferenceAttemptStarted.deadline, InferenceRetryStarted.deadline
@@ -1102,6 +1117,7 @@ domain ModelInference {
         taskId: UUID id
         attemptId: UUID
         queuedAt: DateTime portOutput
+        serviceClass: InferenceServiceClass from InferenceTaskCreated.serviceClass
       }
       state Submitting
       specification "DispatchInference contract" {
