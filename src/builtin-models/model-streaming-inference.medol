@@ -1,0 +1,107 @@
+domain ModelStreamingInference {
+  access policy StreamingCatalogAccess {}
+  default access StreamingCatalogAccess
+
+  context ModelStreamingInference {
+    enum StreamingExecutionMode {
+      REPEATED_UNARY
+      NATIVE_STREAM
+    }
+
+    enum StreamBackpressurePolicy {
+      LATEST_ONLY
+      DROP_OLDEST
+      BLOCK
+    }
+
+    value StreamPolicy {
+      targetFramesPerSecond: Int
+      maxBufferedFrames: Int
+      maxFrameAgeMs: Long
+      maxResultAgeMs: Long
+      backpressurePolicy: StreamBackpressurePolicy
+      idleTimeoutSeconds: Long
+      reconnectTimeoutSeconds: Long
+    }
+
+    note "Manual and directory-backed providers share one binding lifecycle. Resolve the enabled capability before defining a revision. Keep the optional model route separate from the capability schema digest."
+
+    slice DefineStreamingBinding {
+      actor StreamingAdministrator
+      port
+      startsLifecycle
+      command DefineStreamingBinding {
+        bindingId: UUID id generated technical
+        capabilityId: UUID
+        revision: Long
+        providerKey: String
+        modelVersion: String
+        executionMode: StreamingExecutionMode
+        maxInFlightFrames: Int
+        maxBatchSize: Int
+        warmupRequired: Boolean
+        defaultPolicy: StreamPolicy
+      }
+      event StreamingBindingDefined {
+        bindingId: UUID id
+        capabilityId: UUID
+        operation: String portOutput
+        schemaDigest: String portOutput
+        revision: Long
+        providerKey: String
+        modelVersion: String
+        executionMode: StreamingExecutionMode
+        maxInFlightFrames: Int
+        maxBatchSize: Int
+        warmupRequired: Boolean
+        defaultPolicy: StreamPolicy
+      }
+      state Draft
+      specification "Define streaming binding" {
+        rule """Resolve operation and schema digest from an enabled capability. Validate input and output formats, state handling, frame skipping, positive policy limits and execution mode against the provider. A directory binding must pin a published route with actual version evidence and respect its limits and warmup requirement."""
+        expression {
+          unique (StreamingBinding.capabilityId, StreamingBinding.revision)
+          assert DefineStreamingBinding.revision > 0
+          assert DefineStreamingBinding.maxInFlightFrames > 0
+          assert DefineStreamingBinding.maxBatchSize > 0
+          assert DefineStreamingBinding.providerKey != ""
+          assert DefineStreamingBinding.modelVersion != ""
+        }
+        scenario "Compatible provider" {
+          when DefineStreamingBinding { revision = 1 maxInFlightFrames = 1 maxBatchSize = 1 providerKey = "demo" modelVersion = "v1" }
+          then StreamingBindingDefined
+        }
+        scenario "Duplicate revision" {
+          given StreamingBindingDefined { capabilityId = "00000000-0000-4000-8000-000000000003" revision = 1 }
+          when DefineStreamingBinding { capabilityId = "00000000-0000-4000-8000-000000000003" revision = 1 }
+          then reject "Duplicate revision"
+        }
+        scenario "Invalid revision" {
+          when DefineStreamingBinding { revision = 0 }
+          then reject "Invalid revision"
+        }
+        scenario "Invalid concurrency" {
+          when DefineStreamingBinding { maxInFlightFrames = 0 }
+          then reject "Invalid concurrency"
+        }
+        scenario "Invalid batch size" {
+          when DefineStreamingBinding { maxBatchSize = 0 }
+          then reject "Invalid batch size"
+        }
+        scenario "Missing provider" {
+          when DefineStreamingBinding { providerKey = "" }
+          then reject "Missing provider"
+        }
+        scenario "Missing version" {
+          when DefineStreamingBinding { modelVersion = "" }
+          then reject "Missing version"
+        }
+      }
+    }
+
+    concept StreamingBinding {
+      state Draft
+      slice DefineStreamingBinding
+    }
+  }
+}

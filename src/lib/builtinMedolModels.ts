@@ -45,6 +45,7 @@ const loadBuiltinMedol = async (fileName: string): Promise<string> => {
   if (fileName === 'scheduling.medol') return (await import('../builtin-models/scheduling.medol?raw')).default;
   if (fileName === 'model-integration.medol') return (await import('../builtin-models/model-integration.medol?raw')).default;
   if (fileName === 'model-inference.medol') return (await import('../builtin-models/model-inference.medol?raw')).default;
+  if (fileName === 'model-streaming-inference.medol') return (await import('../builtin-models/model-streaming-inference.medol?raw')).default;
   if (fileName === 'numbering.medol') {
     return (await import('../builtin-models/numbering.medol?raw')).default;
   }
@@ -81,6 +82,7 @@ export const builtinMedolModels = new Map<string, string>([
   ['scheduling', await loadBuiltinMedol('scheduling.medol')],
   ['model-integration', await loadBuiltinMedol('model-integration.medol')],
   ['model-inference', await loadBuiltinMedol('model-inference.medol')],
+  ['model-streaming-inference', await loadBuiltinMedol('model-streaming-inference.medol')],
   ['numbering', numberingMedol],
   ['operation-audit', operationAuditMedol],
   ['operationAudit', operationAuditMedol],

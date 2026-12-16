@@ -2,7 +2,7 @@
 
 [内置模块目录](README.md) · [内置模型](../../src/builtin-models/model-integration.medol) · [导出契约](../../src/lib/modelIntegration.ts) · [测试](../../src/lib/modelIntegration.test.ts)
 
-**已支持导入、语义校验和 CodegenModel 导出。** 通用生成器可以生成目录命令、事件、状态、读模型、管理页面和端口接口。模型包含两个概念、七个命令切片、三个读模型、三个枚举和两个结构化值类型。
+**已支持导入、语义校验和 CodegenModel 导出。** 通用生成器可以生成目录命令、事件、状态、读模型、管理页面和端口接口。模型包含两个概念、七个命令切片、三个读模型、四个枚举和五个结构化值类型。
 
 **Axon5 和 Refine 已支持目录接入。** Axon5 生成目录管理、健康探测、服务适配器及同部署的 AI 和推理桥接。Refine 在原绑定表单提供目录选项。部署默认禁止访问外部地址，使用前需配置允许访问的目标。只导入目录时可注册、发布、退役和探测服务。
 
@@ -68,6 +68,35 @@ extend Models {
 
 **按实际执行端判断部署。** 推理使用 ModelInference 所属后端，AI 使用声明 `port via` 的业务切片所属后端。仅将 AiIntegration 和目录都标为 Support，不能让其他后端的业务切片使用 Support 的目录。未显式指定 provider 的异地调用保留旧路径。首版不支持同时导入 tenant-management。
 
+## 流式绑定导出（P2-B2）
+
+同一部署导入 `model-integration` 和 `model-streaming-inference` 即可自动导出流式接入点。已有显式列表的项目需要把 `streamingBinding` 加到列表中，并保留仍需使用的其他入口。例如同一部署同时允许任务推理和流式推理时可以这样写。
+
+```medol
+import model-integration as Models deploy Support
+import model-inference as Inference deploy Support
+import model-streaming-inference as Streaming deploy Support
+
+extend Models {
+  provider inferenceBinding from ModelInference.DefineBinding {}
+  provider streamingBinding from ModelStreamingInference.DefineStreamingBinding {}
+}
+```
+
+`modelIntegration.deployments[].streaming` 只出现在允许接入的部署。独立使用流式模块时可采用手工 Provider。目录的 `snapshotType` 继续指向 ModelRouteSnapshot，流式入口有自己的 `snapshotType`。
+
+| 导出字段 | 消费约定 |
+| --- | --- |
+| entry、command、event | DefineIntegratedStreamingBinding 是目录输入入口，复用 DefineStreamingBinding 和 StreamingBindingDefined |
+| inputs | 调用方选择能力、已发布模型修订、绑定版本、执行模式、在途帧与批大小限制和默认策略 |
+| fromCapability、fromRoute | 能力端口解析操作与契约摘要，目录解析 Provider、模型版本和预热要求 |
+| serviceField、capabilitiesField | 同时检查服务的 streamingTransport 和模型的 streamingCapabilities |
+| modes、warmupAction | REPEATED_UNARY 要求 supportsRepeatedUnary 和 Invoke，NATIVE_STREAM 要求 supportsNativeStreaming 和 Stream。需要预热时校验 Warmup |
+| boundedByCapabilities、requiresActualVersion | 绑定不得超过模型声明的在途帧和批大小上限，并要求真实版本证据 |
+| snapshotType、snapshotEvents | 在绑定定义事件上冻结 ModelStreamingRouteSnapshot |
+
+本阶段的流式模块提供绑定定义及其 Draft 状态。能力目录、激活和会话生命周期尚待补齐。导出契约可供生成器读取，现有运行时尚未实现流式调用。
+
 ## Axon5 部署与调用
 
 在执行业务命令的后端配置允许访问的基础地址。示例使用 Spring 配置，在对应部署的外部 application.yml 中提供。
@@ -117,6 +146,7 @@ medol-http-v1 推理请求在原推理 JSON 上增加 model，取 remoteModelNam
 | baseUrl | String | 经部署出站策略校验的基础地址 |
 | credentialRef | String? | 受控凭证别名，只引用部署方允许的凭证 |
 | endpoints | ModelEndpoint[] | 服务级动作默认值，按 action 唯一 |
+| streamingTransport | ModelStreamingTransport? | 可选的流式协议、连接约束和服务共享容量 |
 | configDigest | String | 由端口计算的规范化非密配置摘要，不含密钥值 |
 
 ### RemoteModelRevision 远端模型修订
@@ -130,11 +160,35 @@ medol-http-v1 推理请求在原推理 JSON 上增加 model，取 remoteModelNam
 | supportedActions | 枚举列表 | 适配器与已配置接口共同支持的动作子集 |
 | supportsLookupByCallId、idempotentSubmit、reportsActualVersion | Boolean | 按调用标识找回、同键提交幂等和返回实际版本的独立能力 |
 | endpointOverrides | ModelEndpoint[] | 可选，按动作整体替换服务默认值 |
+| streamingCapabilities | ModelStreamingCapabilities? | 可选的模型流式执行能力和输入输出限制 |
 | routeDigest | String | 端口计算，覆盖服务配置摘要、模型定义、适配器版本、能力声明和最终动作配置 |
 
 模型版本和接入修订分别计数。仅地址变化时可保留 modelVersion，仍需创建新服务修订和引用它的新模型修订。允许多个已发布修订并存。外部 Agent 通过协议适配器接入时，remoteModelName 表示远端执行目标，版本指目标配置版本，不推断其内部使用的模型版本。
 
 同一个模型可处理多个业务契约，也可以兼有直接调用和异步提交能力。模型只声明可用动作。上层绑定选择执行方式，并负责验证自己的输入输出契约。routeDigest 标识调用目标和协议配置，不能代替业务契约摘要。
+
+### 流式推理能力（P2-B1）
+
+目前仅完成 MEDOL 领域声明和结构化值导出。现有 HTTP 运行时仍使用 Invoke 或 Submit。流式 Provider 的运行时绑定、协议适配、摘要计算和运行时校验由后续生成器实现。暂勿用现有运行时发布流式配置。
+
+服务修订的 `streamingTransport` 声明协议和上限。模型修订的 `streamingCapabilities` 声明该模型支持的模式和数据格式。两个字段都要提供才能启用流式推理。省略时保留普通调用原有的摘要规则。单凭 Invoke 不能推断支持持续推理。
+
+| 归属 | 字段 | 约束 |
+| --- | --- | --- |
+| 服务 | transportProtocol | HTTP、GRPC 或 WEBSOCKET，需适配器支持 |
+| 服务 | nativeStreamPath、warmupPath | 可选的相对路径，分别对应 Stream 和 Warmup，沿用出站目标和凭证范围限制 |
+| 服务 | connectionTimeoutSeconds、maxConcurrentStreams | 正整数，分别表示建连超时和服务共享并发流上限 |
+| 模型 | supportsRepeatedUnary、supportsNativeStreaming | 至少选择一种。重复单次调用需要已解析的 Invoke，原生流需要 Stream 和 nativeStreamPath |
+| 模型 | supportsCancellation、supportsResume、supportsStatefulInference | 分别声明可取消、可恢复和有状态推理能力。恢复要求原生流支持 |
+| 模型 | maxInFlightFrames、maxBatchSize | 每个流的在途帧上限和每次调用的批大小上限，均为正整数 |
+| 模型 | inputFormats、outputFormats | 非空格式集合，标识符由适配器校验，禁止空白和重复 |
+| 模型 | warmupRequired | 需要预热时必须具备 Warmup 动作及 warmupPath |
+
+例如，已有 HTTP 模型可以沿用 Invoke 路径，声明 HTTP 传输并只开启 supportsRepeatedUnary。纯原生流服务可使用空的 HTTP 端点列表，配置原生流路径并声明 Stream。Stream 和 Warmup 不放入 ModelEndpoint 或 endpointOverrides，避免为非 HTTP 协议指定 GET 或 POST。
+
+完整传输配置参与 configDigest，规范化后的模型能力与 configDigest 共同参与 routeDigest。发布时复核服务状态和适配器能力。定义、发布和退役事件均保留原始声明，两个目录视图按事件投影。
+
+流式消费者使用独立的 `ModelStreamingRouteSnapshot` 固定服务和模型修订、模型版本、适配器、路由摘要、协议、并发上限、模型能力、版本回报能力和所选动作。快照中不保存地址、路径和凭证。帧率、丢帧策略、会话状态与实际资源租约由上层管理。
 
 ### ModelRouteSnapshot 路由快照
 
@@ -149,7 +203,7 @@ medol-http-v1 推理请求在原推理 JSON 上增加 model，取 remoteModelNam
 | path | 相对路径，可使用适配器声明的 {executionId}、{callId}、{remoteModelName} 等占位符 |
 | requestTimeoutSeconds | 正整数，单次请求等待上限，由调用方按剩余期限进一步收紧 |
 
-先解析服务默认值，再合并模型覆盖值。每个修订至少支持 Invoke 或 Submit。Observe、Cancel 和 Health 按协议声明。仅能用 executionId 查询的服务不能声明 supportsLookupByCallId。GET 参数由适配器编码。首版每个服务修订一个基础地址，跨主机动作由受控自定义适配器处理。配置只表达地址、路径和方法，复杂鉴权、消息构造和响应映射由版本化适配器负责。
+先解析服务默认值，再合并模型覆盖值。现有 HTTP 运行时要求每个模型修订至少支持 Invoke 或 Submit。Observe、Cancel 和 Health 按协议声明。仅能用 executionId 查询的服务不能声明 supportsLookupByCallId。GET 参数由适配器编码。首版每个服务修订一个基础地址，跨主机动作由受控自定义适配器处理。配置只表达地址、路径和方法，复杂鉴权、消息构造和响应映射由版本化适配器负责。
 
 | 内置或扩展的 adapterKey | 动作及协议 | 适用边界 |
 | --- | --- | --- |

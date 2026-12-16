@@ -9,6 +9,14 @@ domain ModelIntegration {
       Observe
       Cancel
       Health
+      Stream
+      Warmup
+    }
+
+    enum ModelTransportProtocol {
+      HTTP
+      GRPC
+      WEBSOCKET
     }
 
     enum ModelHttpMethod {
@@ -29,6 +37,40 @@ domain ModelIntegration {
       requestTimeoutSeconds: Long
     }
 
+    value ModelStreamingTransport {
+      transportProtocol: ModelTransportProtocol
+      nativeStreamPath: String?
+      warmupPath: String?
+      connectionTimeoutSeconds: Long
+      maxConcurrentStreams: Int
+    }
+
+    value ModelStreamingCapabilities {
+      supportsRepeatedUnary: Boolean
+      supportsNativeStreaming: Boolean
+      supportsCancellation: Boolean
+      supportsResume: Boolean
+      supportsStatefulInference: Boolean
+      maxInFlightFrames: Int
+      maxBatchSize: Int
+      inputFormats: String[]
+      outputFormats: String[]
+      warmupRequired: Boolean
+    }
+
+    value ModelStreamingRouteSnapshot {
+      serviceRevisionId: UUID
+      modelRevisionId: UUID
+      routeDigest: String
+      modelVersion: String
+      adapterKey: String
+      transportProtocol: ModelTransportProtocol
+      maxConcurrentStreams: Int
+      streamingCapabilities: ModelStreamingCapabilities
+      reportsActualVersion: Boolean
+      submissionAction: ModelAction
+    }
+
     value ModelRouteSnapshot {
       serviceRevisionId: UUID
       modelRevisionId: UUID
@@ -43,6 +85,8 @@ domain ModelIntegration {
     }
 
     note "The directory owns immutable transport revisions. AI instructions, business output types, inference schemas and execution policies belong to callers."
+    note "Streaming is opt-in on both revisions. Absent streaming metadata preserves the original digest and grants no streaming capability. Keep session policy, admission, leases and frame traffic outside the directory."
+    note "Freeze ModelStreamingRouteSnapshot from published revisions only. Select Invoke for repeated unary or Stream for native streaming. Verify the selected action and effective capabilities against the adapter and route digest on recovery."
     risk "Allow only authorized destinations and credential references. Never record credential values. Emergency revocation overrides historical routes."
     risk "Retirement blocks new bindings and calls. Keep frozen revisions for recovery. Never dispatch a request during replay."
 
@@ -59,6 +103,7 @@ domain ModelIntegration {
         baseUrl: String
         credentialRef: String?
         endpoints: ModelEndpoint[]
+        streamingTransport: ModelStreamingTransport?
       }
       event ModelServiceRevisionDefined {
         serviceRevisionId: UUID id
@@ -69,6 +114,7 @@ domain ModelIntegration {
         baseUrl: String
         credentialRef: String?
         endpoints: ModelEndpoint[]
+        streamingTransport: ModelStreamingTransport?
         configDigest: String portOutput
       }
       state Draft
@@ -112,6 +158,17 @@ domain ModelIntegration {
           then reject "Duplicate revision"
         }
       }
+      specification "Streaming transport" {
+        rule """Require positive maxConcurrentStreams and connectionTimeoutSeconds. Validate protocol and relative paths against the adapter and allowed base URL. Reserve Stream and Warmup for nativeStreamPath and warmupPath respectively, never HTTP endpoint entries or overrides. Require an Invoke endpoint or a native stream path for streaming. Allow an empty HTTP endpoint list for native-only services. Include the complete transport in configDigest."""
+        scenario "Native-only service with an allowed stream path" {
+          when DefineModelServiceRevision
+          then ModelServiceRevisionDefined
+        }
+        scenario "Unsupported transport or invalid stream capacity" {
+          when DefineModelServiceRevision
+          then reject "Invalid streaming transport"
+        }
+      }
       specification "DefineModelServiceRevision validation" {
         rule """Enforce the adapter contract before appending the definition."""
         scenario "Invalid configuration" {
@@ -136,11 +193,12 @@ domain ModelIntegration {
         baseUrl: String from ModelServiceRevisionDefined.baseUrl
         credentialRef: String? from ModelServiceRevisionDefined.credentialRef
         endpoints: ModelEndpoint[] from ModelServiceRevisionDefined.endpoints
+        streamingTransport: ModelStreamingTransport? from ModelServiceRevisionDefined.streamingTransport
         configDigest: String from ModelServiceRevisionDefined.configDigest
       }
       state Published
       specification "PublishModelServiceRevision contract" {
-        rule """Recheck deployment policy, adapter and digest before publishing."""
+        rule """Recheck deployment policy, adapter, streaming transport and configDigest before publishing."""
         scenario "Success" {
           given ModelServiceRevisionDefined
           when PublishModelServiceRevision
@@ -164,6 +222,7 @@ domain ModelIntegration {
         baseUrl: String from ModelServiceRevisionDefined.baseUrl
         credentialRef: String? from ModelServiceRevisionDefined.credentialRef
         endpoints: ModelEndpoint[] from ModelServiceRevisionDefined.endpoints
+        streamingTransport: ModelStreamingTransport? from ModelServiceRevisionDefined.streamingTransport
         configDigest: String from ModelServiceRevisionDefined.configDigest
       }
       state Retired
@@ -188,6 +247,7 @@ domain ModelIntegration {
         adapterKey: String query from ModelServiceRevisionDefined.adapterKey, ModelServiceRevisionPublished.adapterKey, ModelServiceRevisionRetired.adapterKey
         baseUrl: String from ModelServiceRevisionDefined.baseUrl, ModelServiceRevisionPublished.baseUrl, ModelServiceRevisionRetired.baseUrl
         configDigest: String from ModelServiceRevisionDefined.configDigest, ModelServiceRevisionPublished.configDigest, ModelServiceRevisionRetired.configDigest
+        streamingTransport: ModelStreamingTransport? from ModelServiceRevisionDefined.streamingTransport, ModelServiceRevisionPublished.streamingTransport, ModelServiceRevisionRetired.streamingTransport
         state: ModelServiceRevision.State query generated
         subscribe ModelServiceRevisionDefined
         subscribe ModelServiceRevisionPublished
@@ -215,6 +275,7 @@ domain ModelIntegration {
         idempotentSubmit: Boolean
         reportsActualVersion: Boolean
         endpointOverrides: ModelEndpoint[]
+        streamingCapabilities: ModelStreamingCapabilities?
       }
       event RemoteModelRevisionDefined {
         modelRevisionId: UUID id
@@ -228,6 +289,7 @@ domain ModelIntegration {
         idempotentSubmit: Boolean
         reportsActualVersion: Boolean
         endpointOverrides: ModelEndpoint[]
+        streamingCapabilities: ModelStreamingCapabilities?
         serviceKey: String portOutput
         serviceRevision: Long portOutput
         adapterKey: String portOutput
@@ -236,7 +298,7 @@ domain ModelIntegration {
       }
       state Draft
       specification "DefineRemoteModelRevision contract" {
-        rule """Resolve the published service revision from authoritative state. Merge overrides by action. Require Invoke or Submit. Verify declared actions, lookup, version evidence and idempotency against the adapter. Digest the resolved non-secret route."""
+        rule """Resolve the published service revision from authoritative state. Merge overrides by action. Require Invoke, Submit or a validated native Stream action. Verify declared actions, lookup, version evidence and idempotency against the adapter. Digest the resolved non-secret route."""
         expression {
           unique (RemoteModelRevision.modelKey, RemoteModelRevision.revision)
           assert DefineRemoteModelRevision.revision > 0
@@ -270,6 +332,47 @@ domain ModelIntegration {
           then reject "Duplicate revision"
         }
       }
+      specification "Streaming capability compatibility" {
+        rule """Require streamingTransport on the published service for any streaming capabilities. Require at least one supported mode. Repeated unary requires Invoke with a resolved endpoint. Native streaming requires Stream and nativeStreamPath. Require native streaming for resume. Require Warmup and warmupPath when warmupRequired. Reject Stream or Warmup without corresponding capabilities and paths. Reject adapter-incompatible protocol, state, cancellation or recovery claims."""
+        scenario "Repeated unary with a resolved Invoke action" {
+          given ModelServiceRevisionPublished
+          when DefineRemoteModelRevision
+          then RemoteModelRevisionDefined
+        }
+        scenario "Native-only model with a matching Stream action" {
+          given ModelServiceRevisionPublished
+          when DefineRemoteModelRevision
+          then RemoteModelRevisionDefined
+        }
+        scenario "Service lacks streaming transport" {
+          given ModelServiceRevisionPublished { streamingTransport = null }
+          when DefineRemoteModelRevision
+          then reject "Streaming transport required"
+        }
+        scenario "Resume claimed without native streaming" {
+          given ModelServiceRevisionPublished
+          when DefineRemoteModelRevision
+          then reject "Unsupported resume"
+        }
+        scenario "Required warmup has no route" {
+          given ModelServiceRevisionPublished
+          when DefineRemoteModelRevision
+          then reject "Warmup unavailable"
+        }
+      }
+      specification "Streaming limits and formats" {
+        rule """Require positive maxInFlightFrames per stream and maxBatchSize per call. Require nonempty inputFormats and outputFormats with unique nonblank adapter-supported identifiers. Canonicalize format sets and include all capability fields and the service configDigest in routeDigest. Never infer streaming support from Invoke alone."""
+        scenario "Zero in-flight limit or batch size" {
+          given ModelServiceRevisionPublished
+          when DefineRemoteModelRevision
+          then reject "Invalid streaming limits"
+        }
+        scenario "Empty or unsupported format set" {
+          given ModelServiceRevisionPublished
+          when DefineRemoteModelRevision
+          then reject "Invalid streaming formats"
+        }
+      }
       specification "DefineRemoteModelRevision validation" {
         rule """Enforce the adapter contract before appending the definition."""
         scenario "Invalid configuration" {
@@ -298,6 +401,7 @@ domain ModelIntegration {
         idempotentSubmit: Boolean from RemoteModelRevisionDefined.idempotentSubmit
         reportsActualVersion: Boolean from RemoteModelRevisionDefined.reportsActualVersion
         endpointOverrides: ModelEndpoint[] from RemoteModelRevisionDefined.endpointOverrides
+        streamingCapabilities: ModelStreamingCapabilities? from RemoteModelRevisionDefined.streamingCapabilities
         serviceKey: String from RemoteModelRevisionDefined.serviceKey
         serviceRevision: Long from RemoteModelRevisionDefined.serviceRevision
         adapterKey: String from RemoteModelRevisionDefined.adapterKey
@@ -306,7 +410,7 @@ domain ModelIntegration {
       }
       state Published
       specification "PublishRemoteModelRevision contract" {
-        rule """Recheck the service revision is still published and the route digest matches. Serialize publication against service retirement."""
+        rule """Recheck the published service, streaming capability compatibility and route digest. Serialize publication against service retirement."""
         scenario "Success" {
           given RemoteModelRevisionDefined
           when PublishRemoteModelRevision
@@ -333,6 +437,7 @@ domain ModelIntegration {
         idempotentSubmit: Boolean from RemoteModelRevisionDefined.idempotentSubmit
         reportsActualVersion: Boolean from RemoteModelRevisionDefined.reportsActualVersion
         endpointOverrides: ModelEndpoint[] from RemoteModelRevisionDefined.endpointOverrides
+        streamingCapabilities: ModelStreamingCapabilities? from RemoteModelRevisionDefined.streamingCapabilities
         serviceKey: String from RemoteModelRevisionDefined.serviceKey
         serviceRevision: Long from RemoteModelRevisionDefined.serviceRevision
         adapterKey: String from RemoteModelRevisionDefined.adapterKey
@@ -369,6 +474,7 @@ domain ModelIntegration {
         adapterKey: String query from RemoteModelRevisionDefined.adapterKey, RemoteModelRevisionPublished.adapterKey, RemoteModelRevisionRetired.adapterKey
         configDigest: String from RemoteModelRevisionDefined.configDigest, RemoteModelRevisionPublished.configDigest, RemoteModelRevisionRetired.configDigest
         routeDigest: String from RemoteModelRevisionDefined.routeDigest, RemoteModelRevisionPublished.routeDigest, RemoteModelRevisionRetired.routeDigest
+        streamingCapabilities: ModelStreamingCapabilities? from RemoteModelRevisionDefined.streamingCapabilities, RemoteModelRevisionPublished.streamingCapabilities, RemoteModelRevisionRetired.streamingCapabilities
         state: RemoteModelRevision.State query generated
         subscribe RemoteModelRevisionDefined
         subscribe RemoteModelRevisionPublished

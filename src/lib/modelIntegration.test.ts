@@ -78,7 +78,7 @@ test('both immutable revision lifecycles and the health guard survive export', (
 
 test('service and model contracts keep deployment credentials and caller schemas out of route snapshots', () => {
   const m = build(directory);
-  assert.deepEqual(m.valueTypes.find(t => t.name === 'ModelAction')?.values, ['Invoke','Submit','Observe','Cancel','Health']);
+  assert.deepEqual(m.valueTypes.find(t => t.name === 'ModelAction')?.values, ['Invoke','Submit','Observe','Cancel','Health','Stream','Warmup']);
   const snapshot = m.valueTypes.find(t => t.name === m.modelIntegration!.snapshotType)!;
   const fields = snapshot.fields.map(f => f.name);
   for (const k of ['serviceRevisionId','modelRevisionId','routeDigest','submissionAction','supportsLookupByCallId']) assert(fields.includes(k));
@@ -146,7 +146,7 @@ test('invalid links fail validation and direct export', () => {
 test('documented imports parse through file loader and editor with equivalent contracts', () => {
   const doc = readFileSync(new URL('../../docs/builtin-contexts/model-integration.md', import.meta.url), 'utf8');
   const examples = [...doc.matchAll(/\x60{3}medol\n([\s\S]*?)\x60{3}/g)];
-  assert.equal(examples.length, 2);
+  assert.equal(examples.length, 3);
   for (const [,source] of examples) {
     const parsed = parseMedolFile('example.medol', {readFile: () => source, resolveImport: (_,path) => path});
     assert.deepEqual(parsed.diagnostics, []);
@@ -154,4 +154,116 @@ test('documented imports parse through file loader and editor with equivalent co
   }
   const all = build(examples[1][1]).modelIntegration!.deployments[0];
   assert(all.ai && all.inference);
+  const both = build(examples[2][1]).modelIntegration!.deployments[0];
+  assert(both.streaming && both.inference && !both.ai);
+});
+
+test('optional streaming declarations follow both immutable revisions into their catalogs', () => {
+  const m = build(combined);
+  for (const [revision, catalog, field, type] of [
+    ['ModelServiceRevision', 'ModelServiceCatalog', 'streamingTransport', 'ModelStreamingTransport'],
+    ['RemoteModelRevision', 'RemoteModelCatalog', 'streamingCapabilities', 'ModelStreamingCapabilities']
+  ]) {
+    const command = m.slices.find(s => s.name === 'Define' + revision)!.commands[0];
+    const events = ['Defined', 'Published', 'Retired'].map(suffix =>
+      m.slices.flatMap(s => s.events).find(e => e.name === revision + suffix)!);
+    const view = m.slices.flatMap(s => s.readmodels).find(r => r.name === catalog)!;
+    for (const owner of [command, ...events, view]) {
+      const declaration = owner.fields.find(f => f.name === field)!;
+      assert.equal(declaration.type, type);
+      assert.equal(declaration.optional, true);
+      assert.equal(declaration.cardinality, 'Single');
+    }
+    assert.deepEqual(view.fields.find(f => f.name === field)?.source?.from,
+      events.map(e => e.name + '.' + field));
+  }
+});
+
+test('streaming transport, model limits and frozen route stay separate from task execution', () => {
+  const m = build(directory);
+  const fields = (name: string) => m.valueTypes.find(t => t.name === name)!.fields;
+  assert.deepEqual(m.valueTypes.find(t => t.name === 'ModelTransportProtocol')?.values,
+    ['HTTP', 'GRPC', 'WEBSOCKET']);
+  const transport = fields('ModelStreamingTransport');
+  assert.deepEqual(transport.filter(f => f.optional).map(f => f.name), ['nativeStreamPath', 'warmupPath']);
+  assert.deepEqual(transport.filter(f => !f.optional).map(f => f.name),
+    ['transportProtocol', 'connectionTimeoutSeconds', 'maxConcurrentStreams']);
+  const capabilities = fields('ModelStreamingCapabilities');
+  assert.deepEqual(capabilities.filter(f => f.type === 'Boolean').map(f => f.name), [
+    'supportsRepeatedUnary', 'supportsNativeStreaming', 'supportsCancellation',
+    'supportsResume', 'supportsStatefulInference', 'warmupRequired'
+  ]);
+  assert.deepEqual(capabilities.filter(f => f.type === 'Int').map(f => f.name),
+    ['maxInFlightFrames', 'maxBatchSize']);
+  assert.deepEqual(capabilities.filter(f => f.type === 'String' && f.cardinality === 'Multiple').map(f => f.name),
+    ['inputFormats', 'outputFormats']);
+  const snapshot = fields('ModelStreamingRouteSnapshot');
+  assert.deepEqual(snapshot.map(f => f.name), [
+    'serviceRevisionId', 'modelRevisionId', 'routeDigest', 'modelVersion', 'adapterKey',
+    'transportProtocol', 'maxConcurrentStreams', 'streamingCapabilities', 'reportsActualVersion', 'submissionAction'
+  ]);
+  assert.equal(snapshot.find(f => f.name === 'streamingCapabilities')?.type, 'ModelStreamingCapabilities');
+  assert.equal(m.modelIntegration!.snapshotType, 'ModelRouteSnapshot');
+  assert(!fields('ModelRouteSnapshot').some(f => f.type.startsWith('ModelStreaming')));
+});
+
+const streaming = 'import model-streaming-inference as Streaming deploy Support';
+const streamingUse = 'provider streamingBinding from ModelStreamingInference.DefineStreamingBinding {}';
+
+test('streaming directory entry is local, optional and independently selectable', () => {
+  assert.equal(build(streaming).modelIntegration, undefined);
+  assert.equal(build(combined).modelIntegration!.deployments[0].streaming, undefined);
+  const source = streaming + '\n' + combined;
+  const all = build(source).modelIntegration!.deployments[0];
+  assert(all.ai && all.inference && all.streaming);
+  const only = build(source + '\nextend Models { ' + streamingUse + ' }').modelIntegration!.deployments[0];
+  assert.deepEqual(only, {name: 'Support', streaming: all.streaming});
+  const legacy = build(source + '\nextend Models { ' + inferenceUse + ' }').modelIntegration!.deployments[0];
+  assert.deepEqual(legacy, {name: 'Support', inference: all.inference});
+  const split = build(directory + '\n' + streaming.replace('Support', 'Other'));
+  assert.deepEqual(split.modelIntegration!.deployments, [{name: 'Support'}]);
+});
+
+test('streaming contract resolves real binding fields, route limits, modes and snapshot events', () => {
+  const m = build(directory + '\n' + streaming);
+  const binding = m.modelIntegration!.deployments[0].streaming!;
+  assert.equal(binding.entry, 'DefineIntegratedStreamingBinding');
+  const define = m.slices.find(s => s.context === binding.context && s.commands.some(c => c.name === binding.command))!;
+  assert.equal(define.events[0].name, binding.event);
+  assert.deepEqual(binding.snapshotEvents, [binding.event]);
+  assert.deepEqual(define.events[0].fields.filter(f => f.portOutput).map(f => f.name), binding.fromCapability);
+  assert.deepEqual([...binding.inputs.filter(k => k !== 'modelRevisionId'), ...binding.fromRoute].sort(),
+    define.commands[0].fields.filter(f => !f.generated).map(f => f.name).sort());
+  assert.equal(binding.snapshotType, 'ModelStreamingRouteSnapshot');
+  assert(m.valueTypes.some(t => t.name === binding.snapshotType));
+  assert(binding.requiresActualVersion);
+  const caps = m.valueTypes.find(t => t.name === 'ModelStreamingCapabilities')!.fields;
+  const actions = m.valueTypes.find(t => t.name === 'ModelAction')!.values!;
+  assert(actions.includes(binding.warmupAction));
+  for (const limit of binding.boundedByCapabilities) assert(caps.some(f => f.name === limit && f.type === 'Int'));
+  assert.deepEqual(Object.keys(binding.modes), m.valueTypes.find(t => t.name === 'StreamingExecutionMode')!.values);
+  for (const mode of Object.values(binding.modes)) {
+    assert(caps.some(f => f.name === mode.capability && f.type === 'Boolean'));
+    assert(mode.submissionActions.every(action => actions.includes(action)));
+  }
+  assert.deepEqual(binding.modes.REPEATED_UNARY.submissionActions, ['Invoke']);
+  assert.deepEqual(binding.modes.NATIVE_STREAM.submissionActions, ['Stream']);
+});
+
+test('streaming declarations reject missing, spoofed, remote or malformed providers before export', () => {
+  const source = directory + '\n' + streaming + '\nextend Models { ' + streamingUse + ' }';
+  for (const invalid of [
+    source.replace(directory, ''), source.replace(streaming, ''),
+    source.replace(streaming, 'context ModelStreamingInference {}'),
+    source.replace(streaming, streaming.replace('Support', 'Other')),
+    source.replace('extend Models', 'extend Streaming'),
+    source.replace('DefineStreamingBinding', 'StreamingBindingDefined'),
+    source.replace('DefineStreamingBinding', 'DefineBinding'),
+    source.replace(streamingUse, streamingUse + ' ' + streamingUse),
+    source.replace('{}', '{ token secret }')
+  ]) {
+    const model = parseMedol(invalid);
+    assert.match(model.diagnostics.join('\n'), /ModelIntegration:/);
+    assert.throws(() => modelToCodegenModel(model), /ModelIntegration:/);
+  }
 });

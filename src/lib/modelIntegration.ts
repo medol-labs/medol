@@ -22,6 +22,29 @@ const inferenceBinding = {
   }
 } as const;
 
+const streamingBinding = {
+  context: 'ModelStreamingInference',
+  entry: 'DefineIntegratedStreamingBinding',
+  command: 'DefineStreamingBinding',
+  event: 'StreamingBindingDefined',
+  snapshotType: 'ModelStreamingRouteSnapshot',
+  snapshotEvents: ['StreamingBindingDefined'],
+  inputs: ['capabilityId', 'modelRevisionId', 'revision', 'executionMode', 'maxInFlightFrames', 'maxBatchSize', 'defaultPolicy'],
+  fromCapability: ['operation', 'schemaDigest'],
+  fromRoute: ['providerKey', 'modelVersion', 'warmupRequired'],
+  serviceField: 'streamingTransport',
+  capabilitiesField: 'streamingCapabilities',
+  boundedByCapabilities: ['maxInFlightFrames', 'maxBatchSize'],
+  requiresActualVersion: true,
+  modes: {
+    REPEATED_UNARY: { submissionActions: ['Invoke'], capability: 'supportsRepeatedUnary' },
+    NATIVE_STREAM: { submissionActions: ['Stream'], capability: 'supportsNativeStreaming' }
+  },
+  warmupAction: 'Warmup'
+} as const;
+
+const directoryProviders = ['aiOperation', 'inferenceBinding', 'streamingBinding'];
+
 export interface ModelIntegrationContract {
   context: 'ModelIntegration';
   serviceCatalog: 'ModelServiceCatalog';
@@ -36,6 +59,7 @@ export interface ModelIntegrationContract {
       actions: { model: ['Invoke']; externalAgent: ['Submit', 'Observe'] };
     };
     inference?: typeof inferenceBinding;
+    streaming?: typeof streamingBinding;
   }>;
 }
 
@@ -51,13 +75,13 @@ export function resolveModelIntegration(model: EmModel): ModelIntegrationContrac
     for (const provider of extension.providers) {
       const {kind, source, mappings} = provider;
       if (!extensions.includes(extension)) {
-        if (kind === 'aiOperation' || kind === 'inferenceBinding') {
+        if (directoryProviders.includes(kind)) {
           throw new Error(`ModelIntegration: ${kind} requires a model-integration import matching ${extension.target}.`);
         }
         continue;
       }
-      if (!['aiOperation', 'inferenceBinding'].includes(kind) || !source || Object.keys(mappings).length) {
-        throw new Error('ModelIntegration: expected aiOperation or inferenceBinding from Context.Command without field mappings.');
+      if (!directoryProviders.includes(kind) || !source || Object.keys(mappings).length) {
+        throw new Error('ModelIntegration: expected aiOperation, inferenceBinding or streamingBinding from Context.Command without field mappings.');
       }
       const key = kind + ':' + source;
       if (requested.has(key)) throw new Error(`ModelIntegration: duplicate provider ${source}.`);
@@ -71,6 +95,9 @@ export function resolveModelIntegration(model: EmModel): ModelIntegrationContrac
   const local = model.deployments.filter(d => d.contexts.includes('ModelIntegration'));
   const deployments: ModelIntegrationContract['deployments'] = [];
   const matched = new Set<string>();
+  const streaming = imports.some(i => i.name === streamingBinding.context)
+    && model.contexts.find(c => c.name === streamingBinding.context);
+  const streamingKey = 'streamingBinding:' + streamingBinding.context + '.' + streamingBinding.command;
   for (const deployment of local) {
     const ports: AiConsumer[] = [];
     for (const context of model.contexts) {
@@ -96,11 +123,21 @@ export function resolveModelIntegration(model: EmModel): ModelIntegrationContrac
       matched.add(inferenceKey);
       entry.inference = inferenceBinding;
     }
+    if (streaming && deployment.contexts.includes(streaming.name)
+        && (!requested.size || requested.has(streamingKey))) {
+      const target = allContextSlices(streaming).find(slice =>
+        slice.elements.some(e => e.kind === 'command' && e.name === streamingBinding.command));
+      if (!target?.elements.some(e => e.kind === 'event' && e.name === streamingBinding.event)) {
+        throw new Error('ModelIntegration: missing DefineStreamingBinding command or StreamingBindingDefined event.');
+      }
+      matched.add(streamingKey);
+      entry.streaming = streamingBinding;
+    }
     deployments.push(entry);
   }
   for (const key of requested) {
     if (!matched.has(key)) {
-      throw new Error(`ModelIntegration: ${key} must reference an AI port command or ModelInference.DefineBinding in the same deployment as the directory.`);
+      throw new Error(`ModelIntegration: ${key} must reference an AI port command, ModelInference.DefineBinding or ModelStreamingInference.DefineStreamingBinding in the same deployment as the directory.`);
     }
   }
   return {
