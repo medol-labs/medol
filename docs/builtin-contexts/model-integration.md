@@ -95,7 +95,7 @@ extend Models {
 | boundedByCapabilities、requiresActualVersion | 绑定不得超过模型声明的在途帧和批大小上限，并要求真实版本证据 |
 | snapshotType、snapshotEvents | 在绑定定义事件上冻结 ModelStreamingRouteSnapshot |
 
-[流式推理模块](model-streaming-inference.md)提供能力和绑定两个目录。激活与禁用事件继承定义时的路由快照。持续推理会话与实时传输仍待实现。
+[流式推理模块](model-streaming-inference.md)提供能力和绑定两个目录。激活与禁用事件继承定义时的路由快照。创建会话时再次校验已发布的路由，并将快照固定到会话创建事件。实时传输仍待实现。
 
 ## Axon5 部署与调用
 

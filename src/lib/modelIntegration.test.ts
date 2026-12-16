@@ -230,7 +230,7 @@ test('streaming contract resolves real binding fields, route limits, modes and s
   assert.equal(binding.entry, 'DefineIntegratedStreamingBinding');
   const define = m.slices.find(s => s.context === binding.context && s.commands.some(c => c.name === binding.command))!;
   assert.equal(define.events[0].name, binding.event);
-  assert.deepEqual(binding.snapshotEvents, [binding.event, 'StreamingBindingActivated', 'StreamingBindingDisabled']);
+  assert.deepEqual(binding.snapshotEvents, [binding.event, 'StreamingBindingActivated', 'StreamingBindingDisabled', 'StreamingInferenceSessionCreated']);
   for (const event of binding.snapshotEvents) {
     assert(m.slices.some(s => s.context === binding.context && s.events.some(e => e.name === event)));
   }
@@ -274,7 +274,7 @@ test('streaming declarations reject missing, spoofed, remote or malformed provid
 test('streaming catalogs preserve immutable snapshots and independent lifecycles without a directory', () => {
   const m = build(streaming);
   assert.equal(m.modelIntegration, undefined);
-  assert.equal(m.slices.length, 8);
+  assert.equal(m.slices.length, 25);
   for (const [concept, paths, events] of [
     ['StreamingCapability', ['->Draft','Draft->Enabled','Disabled->Enabled','Enabled->Disabled'], ['Defined','Enabled','Disabled']],
     ['StreamingBinding', ['->Draft','Draft->Active','Active->Disabled'], ['Defined','Activated','Disabled']]
@@ -299,4 +299,38 @@ test('streaming catalogs preserve immutable snapshots and independent lifecycles
     ['operation','inputSchema','outputSchema','inputFormat','outputFormat','processingMode','correlationMode','allowsFrameSkipping']);
   assert.deepEqual(m.slices.find(s => s.name === 'DefineStreamingBinding')!.commands[0].fields
     .find(f => f.name === 'capabilityId')?.source?.from, ['StreamingCapabilityCatalog.capabilityId']);
+});
+
+test('streaming sessions pin an authorized binding and fence control acknowledgements', () => {
+  const m = build(['import data-access',directory,streaming].join('\n'));
+  const edges = m.transitions.filter(t => t.owner.name === 'StreamingInferenceSession');
+  const sources = (to: string) => edges.filter(t => t.to === to).flatMap(t => t.fromStates ?? [t.from]);
+  assert.deepEqual(sources('Running'), ['Starting','Resuming','Reconnecting']);
+  assert.deepEqual(sources('Stopping'), ['Created','Allocating','Ready','Starting','Running','Pausing','Paused','Resuming','Reconnecting']);
+  assert.deepEqual(sources('Failed'), [...sources('Stopping'),'Stopping']);
+  assert.deepEqual(sources('Released'), ['Stopped','Failed']);
+  assert(!edges.some(t => (t.fromStates ?? [t.from]).includes('Released')));
+  const create = m.slices.find(s => s.name === 'CreateStreamingInferenceSession')!;
+  assert.deepEqual(create.commands[0].fields.filter(f => !f.generated).map(f => f.name),
+    ['requestId','streamId','capabilityId']);
+  for (const name of ['callerScope','bindingId','bindingRevision','schemaDigest','modelVersion','streamPolicy','createdAt']) {
+    assert(create.events[0].fields.find(f => f.name === name)?.portOutput);
+  }
+  for (const t of edges.filter(t => t.from)) {
+    const slice = m.slices.find(s => s.name === t.command?.name)!;
+    const fields = slice.events[0].fields;
+    assert.deepEqual(fields.find(f => f.name === 'controlRevision')?.source?.calculation, {kind:'increment',by:1});
+    assert.equal(fields.some(f => f.name === 'streamEpoch'), t.to === 'Resuming' || t.to === 'Reconnecting');
+    if (t.to !== 'Allocating') {
+      assert(slice.specifications.some(s => s.expressions?.includes(
+        'assert ' + slice.name + '.expectedRevision == StreamingInferenceSession.controlRevision')));
+    }
+  }
+  for (const name of ['StreamingSessionList','StreamingSessionDetail']) {
+    const view = m.slices.find(s => s.name === name)!.readmodels[0];
+    assert.equal(view.accessPolicy,'StreamingOwnerAccess');
+    for (const field of ['sessionId','controlRevision','callerScope']) {
+      assert.equal(view.fields.find(f => f.name === field)?.source?.from?.length,15);
+    }
+  }
 });

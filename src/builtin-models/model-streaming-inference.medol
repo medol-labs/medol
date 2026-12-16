@@ -1,5 +1,8 @@
 domain ModelStreamingInference {
   access policy StreamingCatalogAccess {}
+  access policy StreamingOwnerAccess {
+    callerScope from identity.userId
+  }
   default access StreamingCatalogAccess
 
   context ModelStreamingInference {
@@ -361,6 +364,707 @@ domain ModelStreamingInference {
       }
     }
 
+    enum StreamingFailureReason {
+      ALLOCATION_REJECTED
+      LEASE_EXPIRED
+      START_TIMEOUT
+      SOURCE_DISCONNECTED
+      RECONNECT_TIMEOUT
+      PROVIDER_FAILURE
+      IDLE_TIMEOUT
+      STOP_TIMEOUT
+      AUTHORIZATION_REVOKED
+    }
+
+    note "One session pins one authorized logical stream and one immutable binding. Keep frames, outputs, credentials, connections and heartbeats out of session events."
+    note "Every transition advances controlRevision. Workers must echo the revision of the pending operation. Resume and reconnect advance streamEpoch before accepting frames. A new epoch invalidates all previous results."
+    risk "Only trusted workers may acknowledge effects. A stop supersedes outstanding work. Keep the session stopped or failed until all pending grants and connections are fenced and release is confirmed. Never perform external actions on replay."
+
+    slice CreateStreamingInferenceSession {
+      actor StreamingCaller
+      port
+      startsLifecycle
+      command CreateStreamingInferenceSession {
+        sessionId: UUID id generated technical
+        requestId: UUID
+        streamId: UUID
+        capabilityId: UUID from StreamingCapabilityCatalog.capabilityId
+      }
+      event StreamingInferenceSessionCreated {
+        sessionId: UUID id
+        requestId: UUID
+        streamId: UUID
+        capabilityId: UUID
+        callerScope: UUID portOutput
+        operation: String portOutput
+        schemaDigest: String portOutput
+        inputFormat: String portOutput
+        outputFormat: String portOutput
+        processingMode: StreamProcessingMode portOutput
+        correlationMode: StreamCorrelationMode portOutput
+        allowsFrameSkipping: Boolean portOutput
+        bindingId: UUID portOutput
+        bindingRevision: Long portOutput
+        providerKey: String portOutput
+        modelVersion: String portOutput
+        executionMode: StreamingExecutionMode portOutput
+        maxInFlightFrames: Int portOutput
+        maxBatchSize: Int portOutput
+        warmupRequired: Boolean portOutput
+        streamPolicy: StreamPolicy portOutput
+        createdAt: DateTime portOutput
+        controlRevision: Long derived = 1
+        streamEpoch: Long derived = 1
+      }
+      state Created
+      specification "Create an authorized streaming session" {
+        rule """Derive the caller from trusted identity. Deduplicate by caller and request ID before selecting a binding. Reject different streams or capabilities for a reused key. Authorize the source and input format, require an enabled capability and active binding, verify the published route and freeze the effective policy. Never rebind an existing session."""
+        scenario "Authorized stream" {
+          when CreateStreamingInferenceSession
+          then StreamingInferenceSessionCreated
+        }
+        scenario "No active binding" {
+          when CreateStreamingInferenceSession
+          then reject "No active streaming binding"
+        }
+        scenario "Unauthorized source" {
+          when CreateStreamingInferenceSession
+          then reject "Stream access denied"
+        }
+      }
+    }
+
+    slice RequestSessionAllocation {
+      actor StreamingWorker
+      reactsTo StreamingInferenceSessionCreated
+      automation RequestInitialStreamAllocation {
+        on StreamingInferenceSessionCreated
+        emits RequestSessionAllocation
+      }
+      command RequestSessionAllocation {
+        sessionId: UUID id from StreamingInferenceSessionCreated.sessionId
+        allocationId: UUID generated technical
+      }
+      event SessionAllocationRequested {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        allocationId: UUID
+      }
+      state Allocating
+      specification "RequestSessionAllocation contract" {
+        rule """Reserve an allocation identity once. Ignore duplicate delivery and creation events superseded by stop or failure."""
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          when RequestSessionAllocation
+          then SessionAllocationRequested
+        }
+      }
+    }
+
+    slice ConfirmSessionReady {
+      actor StreamingWorker
+      reactsTo SessionAllocationRequested
+      command ConfirmSessionReady {
+        sessionId: UUID id
+        expectedRevision: Long
+        allocationId: UUID
+      }
+      event StreamingSessionReady {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        allocationId: UUID
+      }
+      state Ready
+      specification "ConfirmSessionReady contract" {
+        rule """Confirm the requested allocation only after a valid grant. Keep the resource identity stable throughout this session."""
+        expression {
+          assert ConfirmSessionReady.expectedRevision == StreamingInferenceSession.controlRevision
+          assert ConfirmSessionReady.allocationId == StreamingInferenceSession.allocationId
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          when ConfirmSessionReady { expectedRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          then StreamingSessionReady
+        }
+        scenario "Stale control revision" {
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          when ConfirmSessionReady { expectedRevision = 1 allocationId = "00000000-0000-4000-8000-000000000001" }
+          then reject "Stale control revision"
+        }
+        scenario "Wrong allocation" {
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          when ConfirmSessionReady { expectedRevision = 2 allocationId = "00000000-0000-4000-8000-000000000002" }
+          then reject "Wrong allocation"
+        }
+      }
+    }
+
+    slice StartStreamingSession {
+      actor StreamingCaller
+      reactsTo StreamingSessionReady
+      command StartStreamingSession {
+        sessionId: UUID id from StreamingSessionList.sessionId
+        expectedRevision: Long derived from StreamingSessionList.controlRevision by sessionId
+      }
+      event StreamingSessionStartRequested {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+      }
+      state Starting
+      specification "StartStreamingSession contract" {
+        rule """Request connection and warmup using the frozen model version."""
+        expression {
+          assert StartStreamingSession.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          when StartStreamingSession { expectedRevision = 3 }
+          then StreamingSessionStartRequested
+        }
+        scenario "Stale control revision" {
+          given StreamingSessionReady { controlRevision = 2 }
+          when StartStreamingSession { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice ConfirmStreamingSessionStarted {
+      actor StreamingWorker
+      reactsTo StreamingSessionStartRequested
+      command ConfirmStreamingSessionStarted {
+        sessionId: UUID id
+        expectedRevision: Long
+      }
+      event StreamingSessionStarted {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+      }
+      state Running
+      specification "ConfirmStreamingSessionStarted contract" {
+        rule """Confirm successful connection, version evidence and required warmup before accepting input."""
+        expression {
+          assert ConfirmStreamingSessionStarted.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          when ConfirmStreamingSessionStarted { expectedRevision = 4 }
+          then StreamingSessionStarted
+        }
+        scenario "Stale control revision" {
+          given StreamingSessionStartRequested { controlRevision = 2 }
+          when ConfirmStreamingSessionStarted { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice PauseStreamingSession {
+      actor StreamingCaller
+      reactsTo StreamingSessionStarted
+      command PauseStreamingSession {
+        sessionId: UUID id from StreamingSessionList.sessionId
+        expectedRevision: Long derived from StreamingSessionList.controlRevision by sessionId
+      }
+      event StreamingSessionPauseRequested {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+      }
+      state Pausing
+      specification "PauseStreamingSession contract" {
+        rule """Stop admitting input and invalidate pending output."""
+        expression {
+          assert PauseStreamingSession.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          given StreamingSessionStarted { controlRevision = 5 }
+          when PauseStreamingSession { expectedRevision = 5 }
+          then StreamingSessionPauseRequested
+        }
+        scenario "Stale control revision" {
+          given StreamingSessionStarted { controlRevision = 2 }
+          when PauseStreamingSession { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice ConfirmStreamingSessionPaused {
+      actor StreamingWorker
+      reactsTo StreamingSessionPauseRequested
+      command ConfirmStreamingSessionPaused {
+        sessionId: UUID id
+        expectedRevision: Long
+      }
+      event StreamingSessionPaused {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+      }
+      state Paused
+      specification "ConfirmStreamingSessionPaused contract" {
+        rule """Confirm that no in-flight result can still be delivered. Keep the allocation reserved."""
+        expression {
+          assert ConfirmStreamingSessionPaused.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          given StreamingSessionStarted { controlRevision = 5 }
+          given StreamingSessionPauseRequested { controlRevision = 6 }
+          when ConfirmStreamingSessionPaused { expectedRevision = 6 }
+          then StreamingSessionPaused
+        }
+        scenario "Stale control revision" {
+          given StreamingSessionPauseRequested { controlRevision = 2 }
+          when ConfirmStreamingSessionPaused { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice ResumeStreamingSession {
+      actor StreamingCaller
+      reactsTo StreamingSessionPaused
+      command ResumeStreamingSession {
+        sessionId: UUID id from StreamingSessionList.sessionId
+        expectedRevision: Long derived from StreamingSessionList.controlRevision by sessionId
+      }
+      event StreamingSessionResumeRequested {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        streamEpoch: Long derived = StreamingInferenceSession.streamEpoch + 1
+      }
+      state Resuming
+      specification "ResumeStreamingSession contract" {
+        rule """Advance the input epoch before restoring the same authorized source."""
+        expression {
+          assert ResumeStreamingSession.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          given StreamingSessionStarted { controlRevision = 5 }
+          given StreamingSessionPauseRequested { controlRevision = 6 }
+          given StreamingSessionPaused { controlRevision = 7 }
+          when ResumeStreamingSession { expectedRevision = 7 }
+          then StreamingSessionResumeRequested
+        }
+        scenario "Stale control revision" {
+          given StreamingSessionPaused { controlRevision = 2 }
+          when ResumeStreamingSession { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice ConfirmStreamingSessionResumed {
+      actor StreamingWorker
+      reactsTo StreamingSessionResumeRequested
+      command ConfirmStreamingSessionResumed {
+        sessionId: UUID id
+        expectedRevision: Long
+      }
+      event StreamingSessionResumed {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+      }
+      state Running
+      specification "ConfirmStreamingSessionResumed contract" {
+        rule """Require a valid allocation and restored provider state before accepting input."""
+        expression {
+          assert ConfirmStreamingSessionResumed.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          given StreamingSessionStarted { controlRevision = 5 }
+          given StreamingSessionPauseRequested { controlRevision = 6 }
+          given StreamingSessionPaused { controlRevision = 7 }
+          given StreamingSessionResumeRequested { controlRevision = 8 streamEpoch = 2 }
+          when ConfirmStreamingSessionResumed { expectedRevision = 8 }
+          then StreamingSessionResumed
+        }
+        scenario "Stale control revision" {
+          given StreamingSessionResumeRequested { controlRevision = 2 }
+          when ConfirmStreamingSessionResumed { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice BeginStreamReconnection {
+      actor StreamingWorker
+      reactsTo StreamingSessionStarted
+      reactsTo StreamingSessionResumed
+      command BeginStreamReconnection {
+        sessionId: UUID id
+        expectedRevision: Long
+      }
+      event StreamReconnectionStarted {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        streamEpoch: Long derived = StreamingInferenceSession.streamEpoch + 1
+      }
+      state Reconnecting
+      specification "BeginStreamReconnection contract" {
+        rule """Fence previous frames immediately. Use the frozen reconnect timeout. Reject a change of source, model or contract."""
+        expression {
+          assert BeginStreamReconnection.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          given StreamingSessionStarted { controlRevision = 5 }
+          given StreamingSessionPauseRequested { controlRevision = 6 }
+          given StreamingSessionPaused { controlRevision = 7 }
+          given StreamingSessionResumeRequested { controlRevision = 8 streamEpoch = 2 }
+          given StreamingSessionResumed { controlRevision = 9 }
+          when BeginStreamReconnection { expectedRevision = 9 }
+          then StreamReconnectionStarted
+        }
+        scenario "Stale control revision" {
+          given StreamingSessionStarted { controlRevision = 2 }
+          when BeginStreamReconnection { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice ConfirmStreamReconnected {
+      actor StreamingWorker
+      reactsTo StreamReconnectionStarted
+      command ConfirmStreamReconnected {
+        sessionId: UUID id
+        expectedRevision: Long
+      }
+      event StreamReconnected {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+      }
+      state Running
+      specification "ConfirmStreamReconnected contract" {
+        rule """Require authorization, the same allocation and model version, and compatible state recovery within the deadline."""
+        expression {
+          assert ConfirmStreamReconnected.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          given StreamingSessionStarted { controlRevision = 5 }
+          given StreamingSessionPauseRequested { controlRevision = 6 }
+          given StreamingSessionPaused { controlRevision = 7 }
+          given StreamingSessionResumeRequested { controlRevision = 8 streamEpoch = 2 }
+          given StreamingSessionResumed { controlRevision = 9 }
+          given StreamReconnectionStarted { controlRevision = 10 streamEpoch = 3 }
+          when ConfirmStreamReconnected { expectedRevision = 10 }
+          then StreamReconnected
+        }
+        scenario "Stale control revision" {
+          given StreamReconnectionStarted { controlRevision = 2 }
+          when ConfirmStreamReconnected { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice StopStreamingSession {
+      actor StreamingCaller
+      reactsTo StreamingInferenceSessionCreated
+      reactsTo SessionAllocationRequested
+      reactsTo StreamingSessionReady
+      reactsTo StreamingSessionStartRequested
+      reactsTo StreamingSessionStarted
+      reactsTo StreamingSessionResumed
+      reactsTo StreamReconnected
+      reactsTo StreamingSessionPauseRequested
+      reactsTo StreamingSessionPaused
+      reactsTo StreamingSessionResumeRequested
+      reactsTo StreamReconnectionStarted
+      command StopStreamingSession {
+        sessionId: UUID id from StreamingSessionList.sessionId
+        expectedRevision: Long derived from StreamingSessionList.controlRevision by sessionId
+      }
+      event StreamingSessionStopRequested {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+      }
+      state Stopping
+      specification "StopStreamingSession contract" {
+        rule """Supersede all pending work. Stop accepting frames and cancel any outstanding grant. Permit stop even if a binding was disabled."""
+        expression {
+          assert StopStreamingSession.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          given StreamingSessionStarted { controlRevision = 5 }
+          given StreamingSessionPauseRequested { controlRevision = 6 }
+          given StreamingSessionPaused { controlRevision = 7 }
+          given StreamingSessionResumeRequested { controlRevision = 8 streamEpoch = 2 }
+          given StreamingSessionResumed { controlRevision = 9 }
+          given StreamReconnectionStarted { controlRevision = 10 streamEpoch = 3 }
+          given StreamReconnected { controlRevision = 11 }
+          when StopStreamingSession { expectedRevision = 11 }
+          then StreamingSessionStopRequested
+        }
+        scenario "Stale control revision" {
+          given StreamingInferenceSessionCreated { controlRevision = 2 }
+          when StopStreamingSession { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice ConfirmStreamingSessionStopped {
+      actor StreamingWorker
+      reactsTo StreamingSessionStopRequested
+      command ConfirmStreamingSessionStopped {
+        sessionId: UUID id
+        expectedRevision: Long
+      }
+      event StreamingSessionStopped {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+      }
+      state Stopped
+      specification "ConfirmStreamingSessionStopped contract" {
+        rule """Confirm the stream is closed. Resource release is a separate acknowledgement."""
+        expression {
+          assert ConfirmStreamingSessionStopped.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          given StreamingSessionStarted { controlRevision = 5 }
+          given StreamingSessionPauseRequested { controlRevision = 6 }
+          given StreamingSessionPaused { controlRevision = 7 }
+          given StreamingSessionResumeRequested { controlRevision = 8 streamEpoch = 2 }
+          given StreamingSessionResumed { controlRevision = 9 }
+          given StreamReconnectionStarted { controlRevision = 10 streamEpoch = 3 }
+          given StreamReconnected { controlRevision = 11 }
+          given StreamingSessionStopRequested { controlRevision = 12 }
+          when ConfirmStreamingSessionStopped { expectedRevision = 12 }
+          then StreamingSessionStopped
+        }
+        scenario "Stale control revision" {
+          given StreamingSessionStopRequested { controlRevision = 2 }
+          when ConfirmStreamingSessionStopped { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice FailStreamingSession {
+      actor StreamingWorker
+      reactsTo StreamingInferenceSessionCreated
+      reactsTo SessionAllocationRequested
+      reactsTo StreamingSessionReady
+      reactsTo StreamingSessionStartRequested
+      reactsTo StreamingSessionStarted
+      reactsTo StreamingSessionResumed
+      reactsTo StreamReconnected
+      reactsTo StreamingSessionPauseRequested
+      reactsTo StreamingSessionPaused
+      reactsTo StreamingSessionResumeRequested
+      reactsTo StreamReconnectionStarted
+      reactsTo StreamingSessionStopRequested
+      command FailStreamingSession {
+        sessionId: UUID id
+        expectedRevision: Long
+        failureReason: StreamingFailureReason
+      }
+      event StreamingSessionFailed {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+        failureReason: StreamingFailureReason
+      }
+      state Failed
+      specification "FailStreamingSession contract" {
+        rule """Record only a sanitized failure category. Fence all input and require cleanup even for partial allocation."""
+        expression {
+          assert FailStreamingSession.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 }
+          when FailStreamingSession { expectedRevision = 1 }
+          then StreamingSessionFailed
+        }
+        scenario "Stale control revision" {
+          given StreamingInferenceSessionCreated { controlRevision = 2 }
+          when FailStreamingSession { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice ConfirmSessionReleased {
+      actor StreamingWorker
+      reactsTo StreamingSessionStopped
+      reactsTo StreamingSessionFailed
+      command ConfirmSessionReleased {
+        sessionId: UUID id
+        expectedRevision: Long
+      }
+      event StreamingSessionReleased {
+        sessionId: UUID id
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope
+        controlRevision: Long derived = StreamingInferenceSession.controlRevision + 1
+      }
+      state Released
+      specification "ConfirmSessionReleased contract" {
+        rule """Confirm all resources have been released or no grant exists. Preserve the original outcome and failure reason."""
+        expression {
+          assert ConfirmSessionReleased.expectedRevision == StreamingInferenceSession.controlRevision
+        }
+        scenario "Success" {
+          given StreamingInferenceSessionCreated { controlRevision = 1 streamEpoch = 1 }
+          given SessionAllocationRequested { controlRevision = 2 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionReady { controlRevision = 3 allocationId = "00000000-0000-4000-8000-000000000001" }
+          given StreamingSessionStartRequested { controlRevision = 4 }
+          given StreamingSessionStarted { controlRevision = 5 }
+          given StreamingSessionPauseRequested { controlRevision = 6 }
+          given StreamingSessionPaused { controlRevision = 7 }
+          given StreamingSessionResumeRequested { controlRevision = 8 streamEpoch = 2 }
+          given StreamingSessionResumed { controlRevision = 9 }
+          given StreamReconnectionStarted { controlRevision = 10 streamEpoch = 3 }
+          given StreamReconnected { controlRevision = 11 }
+          given StreamingSessionStopRequested { controlRevision = 12 }
+          given StreamingSessionStopped { controlRevision = 13 }
+          when ConfirmSessionReleased { expectedRevision = 13 }
+          then StreamingSessionReleased
+        }
+        scenario "Stale control revision" {
+          given StreamingSessionStopped { controlRevision = 2 }
+          when ConfirmSessionReleased { expectedRevision = 1 }
+          then reject "Stale control revision"
+        }
+      }
+    }
+
+    slice StreamingSessionList {
+      actor StreamingCaller
+      readmodel StreamingSessionList[] {
+        access StreamingOwnerAccess
+        sessionId: UUID id from StreamingInferenceSessionCreated.sessionId, SessionAllocationRequested.sessionId, StreamingSessionReady.sessionId, StreamingSessionStartRequested.sessionId, StreamingSessionStarted.sessionId, StreamingSessionPauseRequested.sessionId, StreamingSessionPaused.sessionId, StreamingSessionResumeRequested.sessionId, StreamingSessionResumed.sessionId, StreamReconnectionStarted.sessionId, StreamReconnected.sessionId, StreamingSessionStopRequested.sessionId, StreamingSessionStopped.sessionId, StreamingSessionFailed.sessionId, StreamingSessionReleased.sessionId
+        requestId: UUID query from StreamingInferenceSessionCreated.requestId
+        streamId: UUID query from StreamingInferenceSessionCreated.streamId
+        capabilityId: UUID query from StreamingInferenceSessionCreated.capabilityId
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope, SessionAllocationRequested.callerScope, StreamingSessionReady.callerScope, StreamingSessionStartRequested.callerScope, StreamingSessionStarted.callerScope, StreamingSessionPauseRequested.callerScope, StreamingSessionPaused.callerScope, StreamingSessionResumeRequested.callerScope, StreamingSessionResumed.callerScope, StreamReconnectionStarted.callerScope, StreamReconnected.callerScope, StreamingSessionStopRequested.callerScope, StreamingSessionStopped.callerScope, StreamingSessionFailed.callerScope, StreamingSessionReleased.callerScope
+        operation: String display query from StreamingInferenceSessionCreated.operation
+        bindingId: UUID query from StreamingInferenceSessionCreated.bindingId
+        bindingRevision: Long from StreamingInferenceSessionCreated.bindingRevision
+        modelVersion: String from StreamingInferenceSessionCreated.modelVersion
+        executionMode: StreamingExecutionMode from StreamingInferenceSessionCreated.executionMode
+        createdAt: DateTime from StreamingInferenceSessionCreated.createdAt
+        controlRevision: Long from StreamingInferenceSessionCreated.controlRevision, SessionAllocationRequested.controlRevision, StreamingSessionReady.controlRevision, StreamingSessionStartRequested.controlRevision, StreamingSessionStarted.controlRevision, StreamingSessionPauseRequested.controlRevision, StreamingSessionPaused.controlRevision, StreamingSessionResumeRequested.controlRevision, StreamingSessionResumed.controlRevision, StreamReconnectionStarted.controlRevision, StreamReconnected.controlRevision, StreamingSessionStopRequested.controlRevision, StreamingSessionStopped.controlRevision, StreamingSessionFailed.controlRevision, StreamingSessionReleased.controlRevision
+        streamEpoch: Long from StreamingInferenceSessionCreated.streamEpoch, StreamingSessionResumeRequested.streamEpoch, StreamReconnectionStarted.streamEpoch
+        allocationId: UUID? from SessionAllocationRequested.allocationId, StreamingSessionReady.allocationId
+        failureReason: StreamingFailureReason? from StreamingSessionFailed.failureReason
+        state: StreamingInferenceSession.State query generated
+        subscribe StreamingInferenceSessionCreated
+        subscribe SessionAllocationRequested
+        subscribe StreamingSessionReady
+        subscribe StreamingSessionStartRequested
+        subscribe StreamingSessionStarted
+        subscribe StreamingSessionPauseRequested
+        subscribe StreamingSessionPaused
+        subscribe StreamingSessionResumeRequested
+        subscribe StreamingSessionResumed
+        subscribe StreamReconnectionStarted
+        subscribe StreamReconnected
+        subscribe StreamingSessionStopRequested
+        subscribe StreamingSessionStopped
+        subscribe StreamingSessionFailed
+        subscribe StreamingSessionReleased
+      }
+    }
+
+    slice StreamingSessionDetail {
+      actor StreamingCaller
+      readmodel StreamingSessionDetail[] {
+        access StreamingOwnerAccess
+        sessionId: UUID id from StreamingInferenceSessionCreated.sessionId, SessionAllocationRequested.sessionId, StreamingSessionReady.sessionId, StreamingSessionStartRequested.sessionId, StreamingSessionStarted.sessionId, StreamingSessionPauseRequested.sessionId, StreamingSessionPaused.sessionId, StreamingSessionResumeRequested.sessionId, StreamingSessionResumed.sessionId, StreamReconnectionStarted.sessionId, StreamReconnected.sessionId, StreamingSessionStopRequested.sessionId, StreamingSessionStopped.sessionId, StreamingSessionFailed.sessionId, StreamingSessionReleased.sessionId
+        requestId: UUID query from StreamingInferenceSessionCreated.requestId
+        streamId: UUID query from StreamingInferenceSessionCreated.streamId
+        capabilityId: UUID query from StreamingInferenceSessionCreated.capabilityId
+        callerScope: UUID from StreamingInferenceSessionCreated.callerScope, SessionAllocationRequested.callerScope, StreamingSessionReady.callerScope, StreamingSessionStartRequested.callerScope, StreamingSessionStarted.callerScope, StreamingSessionPauseRequested.callerScope, StreamingSessionPaused.callerScope, StreamingSessionResumeRequested.callerScope, StreamingSessionResumed.callerScope, StreamReconnectionStarted.callerScope, StreamReconnected.callerScope, StreamingSessionStopRequested.callerScope, StreamingSessionStopped.callerScope, StreamingSessionFailed.callerScope, StreamingSessionReleased.callerScope
+        operation: String display query from StreamingInferenceSessionCreated.operation
+        schemaDigest: String from StreamingInferenceSessionCreated.schemaDigest
+        inputFormat: String from StreamingInferenceSessionCreated.inputFormat
+        outputFormat: String from StreamingInferenceSessionCreated.outputFormat
+        processingMode: StreamProcessingMode from StreamingInferenceSessionCreated.processingMode
+        correlationMode: StreamCorrelationMode from StreamingInferenceSessionCreated.correlationMode
+        allowsFrameSkipping: Boolean from StreamingInferenceSessionCreated.allowsFrameSkipping
+        bindingId: UUID query from StreamingInferenceSessionCreated.bindingId
+        bindingRevision: Long from StreamingInferenceSessionCreated.bindingRevision
+        providerKey: String from StreamingInferenceSessionCreated.providerKey
+        modelVersion: String from StreamingInferenceSessionCreated.modelVersion
+        executionMode: StreamingExecutionMode from StreamingInferenceSessionCreated.executionMode
+        maxInFlightFrames: Int from StreamingInferenceSessionCreated.maxInFlightFrames
+        maxBatchSize: Int from StreamingInferenceSessionCreated.maxBatchSize
+        warmupRequired: Boolean from StreamingInferenceSessionCreated.warmupRequired
+        streamPolicy: StreamPolicy from StreamingInferenceSessionCreated.streamPolicy
+        createdAt: DateTime from StreamingInferenceSessionCreated.createdAt
+        controlRevision: Long from StreamingInferenceSessionCreated.controlRevision, SessionAllocationRequested.controlRevision, StreamingSessionReady.controlRevision, StreamingSessionStartRequested.controlRevision, StreamingSessionStarted.controlRevision, StreamingSessionPauseRequested.controlRevision, StreamingSessionPaused.controlRevision, StreamingSessionResumeRequested.controlRevision, StreamingSessionResumed.controlRevision, StreamReconnectionStarted.controlRevision, StreamReconnected.controlRevision, StreamingSessionStopRequested.controlRevision, StreamingSessionStopped.controlRevision, StreamingSessionFailed.controlRevision, StreamingSessionReleased.controlRevision
+        streamEpoch: Long from StreamingInferenceSessionCreated.streamEpoch, StreamingSessionResumeRequested.streamEpoch, StreamReconnectionStarted.streamEpoch
+        allocationId: UUID? from SessionAllocationRequested.allocationId, StreamingSessionReady.allocationId
+        failureReason: StreamingFailureReason? from StreamingSessionFailed.failureReason
+        state: StreamingInferenceSession.State query generated
+        subscribe StreamingInferenceSessionCreated
+        subscribe SessionAllocationRequested
+        subscribe StreamingSessionReady
+        subscribe StreamingSessionStartRequested
+        subscribe StreamingSessionStarted
+        subscribe StreamingSessionPauseRequested
+        subscribe StreamingSessionPaused
+        subscribe StreamingSessionResumeRequested
+        subscribe StreamingSessionResumed
+        subscribe StreamReconnectionStarted
+        subscribe StreamReconnected
+        subscribe StreamingSessionStopRequested
+        subscribe StreamingSessionStopped
+        subscribe StreamingSessionFailed
+        subscribe StreamingSessionReleased
+      }
+    }
+
     concept StreamingCapability {
       state Draft
       state Enabled
@@ -379,6 +1083,39 @@ domain ModelStreamingInference {
       slice ActivateStreamingBinding
       slice DisableStreamingBinding
       slice StreamingBindingCatalog
+    }
+
+    concept StreamingInferenceSession {
+      state Created
+      state Allocating
+      state Ready
+      state Starting
+      state Running
+      state Pausing
+      state Paused
+      state Resuming
+      state Reconnecting
+      state Stopping
+      state Stopped
+      state Failed
+      state Released
+      slice CreateStreamingInferenceSession
+      slice RequestSessionAllocation
+      slice ConfirmSessionReady
+      slice StartStreamingSession
+      slice ConfirmStreamingSessionStarted
+      slice PauseStreamingSession
+      slice ConfirmStreamingSessionPaused
+      slice ResumeStreamingSession
+      slice ConfirmStreamingSessionResumed
+      slice BeginStreamReconnection
+      slice ConfirmStreamReconnected
+      slice StopStreamingSession
+      slice ConfirmStreamingSessionStopped
+      slice FailStreamingSession
+      slice ConfirmSessionReleased
+      slice StreamingSessionList
+      slice StreamingSessionDetail
     }
   }
 }
