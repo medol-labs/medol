@@ -60,7 +60,7 @@ domain TenantManagement {
       reactsTo TenantResumed
 
       command UpdateTenant {
-        tenantId: UUID id technical
+        tenantId: UUID id technical from TenantRegistered.tenantId, TenantActivated.tenantId, TenantSuspended.tenantId, TenantResumed.tenantId
         tenantName: TenantName
         description: Text?
       }
@@ -79,7 +79,7 @@ domain TenantManagement {
       reactsTo TenantRegistered
 
       command ActivateTenant {
-        tenantId: UUID id technical
+        tenantId: UUID id technical from TenantCatalog.tenantId
       }
 
       event TenantActivated {
@@ -99,7 +99,7 @@ domain TenantManagement {
       reactsTo TenantResumed
 
       command SuspendTenant {
-        tenantId: UUID id technical
+        tenantId: UUID id technical from TenantCatalog.tenantId
         suspensionReason: TenantChangeReason
       }
 
@@ -120,7 +120,7 @@ domain TenantManagement {
       reactsTo TenantSuspended
 
       command ResumeTenant {
-        tenantId: UUID id technical
+        tenantId: UUID id technical from TenantCatalog.tenantId
         resumptionReason: TenantChangeReason
       }
 
@@ -142,13 +142,15 @@ domain TenantManagement {
         eligible when {
           Tenant.state == Active
         }
-        tenantId: UUID id
-        tenantCode: TenantCode query
-        tenantName: TenantName display
-        description: Text?
+        eligible for ActivateTenant when { Tenant.state == Registered }
+        eligible for ResumeTenant when { Tenant.state == Suspended }
+        tenantId: UUID id from TenantRegistered.tenantId, TenantUpdated.tenantId, TenantActivated.tenantId, TenantSuspended.tenantId, TenantResumed.tenantId
+        tenantCode: TenantCode query from TenantRegistered.tenantCode, TenantUpdated.tenantCode, TenantActivated.tenantCode, TenantSuspended.tenantCode, TenantResumed.tenantCode
+        tenantName: TenantName display from TenantRegistered.tenantName, TenantUpdated.tenantName, TenantActivated.tenantName, TenantSuspended.tenantName, TenantResumed.tenantName
+        description: Text? from TenantRegistered.description, TenantUpdated.description, TenantActivated.description, TenantSuspended.description, TenantResumed.description
         state: Tenant.State query
-        suspensionReason: TenantChangeReason?
-        resumptionReason: TenantChangeReason?
+        suspensionReason: TenantChangeReason? from TenantSuspended.suspensionReason
+        resumptionReason: TenantChangeReason? from TenantResumed.resumptionReason
         subscribe TenantRegistered
         subscribe TenantUpdated
         subscribe TenantActivated
@@ -201,7 +203,7 @@ domain TenantManagement {
       reactsTo TenantMemberRestored
 
       command RevokeTenantMember {
-        tenantMembershipId: UUID id technical
+        tenantMembershipId: UUID id technical from TenantMembershipCatalog.tenantMembershipId
         revocationReason: TenantChangeReason
       }
 
@@ -221,7 +223,7 @@ domain TenantManagement {
       reactsTo TenantMemberRevoked
 
       command RestoreTenantMember {
-        tenantMembershipId: UUID id technical
+        tenantMembershipId: UUID id technical from TenantMembershipCatalog.tenantMembershipId
         restorationReason: TenantChangeReason
       }
 
@@ -242,12 +244,13 @@ domain TenantManagement {
         eligible when {
           TenantMembership.state == Active
         }
-        tenantMembershipId: UUID id
-        tenantId: UUID query
-        userAccountId: UUID query
+        eligible for RestoreTenantMember when { TenantMembership.state == Revoked }
+        tenantMembershipId: UUID id from TenantMemberAdded.tenantMembershipId, TenantMemberRevoked.tenantMembershipId, TenantMemberRestored.tenantMembershipId
+        tenantId: UUID query from TenantMemberAdded.tenantId, TenantMemberRevoked.tenantId, TenantMemberRestored.tenantId
+        userAccountId: UUID query from TenantMemberAdded.userAccountId, TenantMemberRevoked.userAccountId, TenantMemberRestored.userAccountId
         state: TenantMembership.State query
-        revocationReason: TenantChangeReason?
-        restorationReason: TenantChangeReason?
+        revocationReason: TenantChangeReason? from TenantMemberRevoked.revocationReason
+        restorationReason: TenantChangeReason? from TenantMemberRestored.restorationReason
         subscribe TenantMemberAdded
         subscribe TenantMemberRevoked
         subscribe TenantMemberRestored

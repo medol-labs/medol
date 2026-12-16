@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readdirSync } from 'node:fs';
+import { analyzeFieldLineage } from './fieldLineage';
 import { parseMedol } from './dslParser';
 import { modelToCodegenModel } from './dslToConfig';
 
@@ -129,4 +131,45 @@ test('state-preserving guards do not infer secondary outcomes or automation comm
   assert.deepEqual(parsed.diagnostics, []);
   const model = modelToCodegenModel(parsed);
   assert(!model.transitions.some(t => ['React', 'Continue'].includes(t.command?.name ?? '')));
+});
+
+test('every imported builtin has complete field sources', () => {
+  for (const file of readdirSync(new URL('../builtin-models/', import.meta.url))) {
+    if (!file.endsWith('.medol')) continue;
+    const name = file.slice(0, -6);
+    const model = parseMedol('import ' + name + (name === 'data-access' ? '\ncontext Example {}' : ' as CustomCapability deploy Support'));
+    assert.deepEqual(model.diagnostics, [], name);
+    assert.deepEqual(analyzeFieldLineage(model).diagnostics, [], name);
+  }
+});
+
+test('runtime contracts do not cover unrelated technical inputs', () => {
+  const model = parseMedol('import file-upload as Files deploy Support');
+  const upload = model.contexts.flatMap(c => c.slices).flatMap(s => s.elements)
+    .find(e => e.kind === 'command' && e.name === 'UploadFile')!;
+  upload.fields.push({ ...upload.fields.find(f => f.name === 'checksum')!, name: 'otherChecksum' });
+  assert.match(analyzeFieldLineage(model).diagnostics[0].message, /otherChecksum/);
+});
+
+test('file retention uses the deadline and available state on a scheduled read model', () => {
+  const expiry = builtin('file-upload').slices.find(s => s.name === 'ExpireFile')!;
+  const metadata = expiry.processors[0].metadata!;
+  assert.equal(metadata.onKind, 'todo');
+  assert.equal(metadata.on, 'UploadedFileCatalog');
+  assert.equal(metadata.condition, 'expiresAt <= nowUtc');
+  assert.equal(metadata.condition2, 'state == "Available"');
+});
+
+test('catalog selectors allow recovery from inactive states', () => {
+  for (const [capability, catalog, command, state] of [
+    ['identity-access-management', 'UserAccountCatalog', 'ReactivateUserAccount', 'Deactivated'],
+    ['dictionary-maintenance', 'DictionaryValueCatalog', 'EnableDictionaryValue', 'Disabled'],
+    ['tenant-management', 'TenantCatalog', 'ActivateTenant', 'Registered'],
+    ['tenant-management', 'TenantCatalog', 'ResumeTenant', 'Suspended'],
+    ['tenant-management', 'TenantMembershipCatalog', 'RestoreTenantMember', 'Revoked'],
+  ]) {
+    const view = builtin(capability).slices.flatMap(s => s.readmodels).find(r => r.name === catalog)!;
+    const profile = view.eligibility?.find(item => item.profile === command);
+    assert.equal(profile?.conditions[0].right, state, command);
+  }
 });

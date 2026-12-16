@@ -71,7 +71,7 @@ domain DictionaryMaintenance {
       reactsTo DictionaryRegistered
   
       command UpdateDictionary {
-        dictionaryId: UUID id technical
+        dictionaryId: UUID id technical from DictionaryCatalog.dictionaryId
         dictionaryName: String
         description: Text?
       }
@@ -89,7 +89,7 @@ domain DictionaryMaintenance {
       reactsTo DictionaryRegistered
   
       command ArchiveDictionary {
-        dictionaryId: UUID id technical
+        dictionaryId: UUID id technical from DictionaryCatalog.dictionaryId
         archiveReason: String
       }
   
@@ -105,15 +105,15 @@ domain DictionaryMaintenance {
       readmodel DictionaryCatalog[] {
         eligible when { Dictionary.state == Registered }
         exportable
-        dictionaryId: UUID id
+        dictionaryId: UUID id from DictionaryRegistered.dictionaryId, DictionaryUpdated.dictionaryId, DictionaryArchived.dictionaryId
         dictionaryCode: DictionaryCode query
-        dictionaryName: String
-        description: Text?
+        dictionaryName: String from DictionaryRegistered.dictionaryName, DictionaryUpdated.dictionaryName
+        description: Text? from DictionaryRegistered.description, DictionaryUpdated.description
         state: Dictionary.State
-        registeredAt: DateTime
-        updatedAt: DateTime?
-        archivedAt: DateTime?
-        archiveReason: String?
+        registeredAt: DateTime from DictionaryRegistered.metadata.timestamp
+        updatedAt: DateTime? from DictionaryUpdated.metadata.timestamp
+        archivedAt: DateTime? from DictionaryArchived.metadata.timestamp
+        archiveReason: String? from DictionaryArchived.archiveReason
         subscribe DictionaryRegistered
         subscribe DictionaryUpdated
         subscribe DictionaryArchived
@@ -178,7 +178,7 @@ domain DictionaryMaintenance {
       reactsTo DictionaryValueAdded
   
       command DisableDictionaryValue {
-        dictionaryValueId: UUID id technical
+        dictionaryValueId: UUID id technical from DictionaryValueCatalog.dictionaryValueId
         disabledReason: String
       }
   
@@ -196,7 +196,7 @@ domain DictionaryMaintenance {
       reactsTo DictionaryValueDisabled
   
       command EnableDictionaryValue {
-        dictionaryValueId: UUID id technical
+        dictionaryValueId: UUID id technical from DictionaryValueCatalog.dictionaryValueId
         enableReason: String
       }
   
@@ -213,8 +213,9 @@ domain DictionaryMaintenance {
         eligible when {
           DictionaryValue.state == Active
         }
+        eligible for EnableDictionaryValue when { DictionaryValue.state == Disabled }
         exportable
-        dictionaryValueId: UUID id
+        dictionaryValueId: UUID id from DictionaryValueAdded.dictionaryValueId, DictionaryValueDisabled.dictionaryValueId, DictionaryValueEnabled.dictionaryValueId
         dictionaryId: UUID
         dictionaryCode: DictionaryCode query
         valueCode: DictionaryValueCode
@@ -223,11 +224,11 @@ domain DictionaryMaintenance {
         description: Text?
         active: Boolean query
         state: DictionaryValue.State
-        addedAt: DateTime
-        updatedAt: DateTime?
-        disabledAt: DateTime?
-        disabledReason: String?
-        enabledAt: DateTime?
+        addedAt: DateTime from DictionaryValueAdded.metadata.timestamp
+        updatedAt: DateTime? from DictionaryValueDisabled.metadata.timestamp, DictionaryValueEnabled.metadata.timestamp
+        disabledAt: DateTime? from DictionaryValueDisabled.metadata.timestamp
+        disabledReason: String? from DictionaryValueDisabled.disabledReason
+        enabledAt: DateTime? from DictionaryValueEnabled.metadata.timestamp
         subscribe DictionaryValueAdded
         subscribe DictionaryValueDisabled
         subscribe DictionaryValueEnabled
@@ -248,7 +249,7 @@ domain DictionaryMaintenance {
       }
   
       command SetDictionaryValueTranslation {
-        dictionaryValueTranslationId: UUID id technical
+        dictionaryValueTranslationId: UUID id technical generated
         dictionaryValueId: UUID
         dictionaryCode: DictionaryCode
         valueCode: DictionaryValueCode
@@ -300,7 +301,7 @@ domain DictionaryMaintenance {
       reactsTo DictionaryValueTranslationSet
   
       command UpdateDictionaryValueTranslation {
-        dictionaryValueTranslationId: UUID id technical
+        dictionaryValueTranslationId: UUID id technical from DictionaryValueTranslationCatalog.dictionaryValueTranslationId
         dictionaryValueId: UUID
         dictionaryCode: DictionaryCode
         valueCode: DictionaryValueCode
@@ -323,14 +324,14 @@ domain DictionaryMaintenance {
     slice DictionaryValueTranslationCatalog {
       readmodel DictionaryValueTranslationCatalog[] {
         exportable
-        dictionaryValueTranslationId: UUID id
-        dictionaryValueId: UUID
-        dictionaryCode: DictionaryCode query
-        valueCode: DictionaryValueCode query
-        locale: LocaleCode query
-        displayName: String display
-        description: Text?
-        updatedAt: DateTime?
+        dictionaryValueTranslationId: UUID id from DictionaryValueTranslationSet.dictionaryValueTranslationId, DictionaryValueTranslationUpdated.dictionaryValueTranslationId
+        dictionaryValueId: UUID from DictionaryValueTranslationSet.dictionaryValueId, DictionaryValueTranslationUpdated.dictionaryValueId
+        dictionaryCode: DictionaryCode query from DictionaryValueTranslationSet.dictionaryCode, DictionaryValueTranslationUpdated.dictionaryCode
+        valueCode: DictionaryValueCode query from DictionaryValueTranslationSet.valueCode, DictionaryValueTranslationUpdated.valueCode
+        locale: LocaleCode query from DictionaryValueTranslationSet.locale, DictionaryValueTranslationUpdated.locale
+        displayName: String display from DictionaryValueTranslationSet.displayName, DictionaryValueTranslationUpdated.displayName
+        description: Text? from DictionaryValueTranslationSet.description, DictionaryValueTranslationUpdated.description
+        updatedAt: DateTime? from DictionaryValueTranslationSet.metadata.timestamp, DictionaryValueTranslationUpdated.metadata.timestamp
         subscribe DictionaryValueTranslationSet
         subscribe DictionaryValueTranslationUpdated
       }

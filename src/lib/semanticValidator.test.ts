@@ -450,3 +450,18 @@ test('blocks code generation when semantic diagnostics exist', () => {
     MedolValidationError
   );
 });
+
+test('automation conditions distinguish trigger fields from quoted literals', () => {
+  const parse = (condition: string) => parseMedol(`context Files {
+    slice Upload { command Upload { id: UUID id } event Uploaded { id: UUID id status: String } }
+    slice Process {
+      automation ProcessUploaded { on Uploaded condition ${condition} emits Process }
+      command Process { id: UUID id }
+      event Processed { id: UUID id }
+    }
+  }`);
+  assert.deepEqual(parse('status == "READY"').diagnostics, []);
+  for (const expression of ['fileExpired == true', 'status == missing', 'status <= nowUtc']) {
+    assert.match(parse(expression).diagnostics.join(' '), /ProcessUploaded: condition references unknown field Uploaded/);
+  }
+});

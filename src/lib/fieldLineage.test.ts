@@ -322,3 +322,12 @@ test('preflight CLI distinguishes warning-only, blocking references and parser e
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('event timestamps require a subscribed event and a DateTime projection', () => {
+  const project = (type: string, event: string) => analyzeFieldLineage(parseMedol(flow.replace(
+    'subscribe Placed', `recordedAt: ${type} from ${event}.metadata.timestamp subscribe Placed`)));
+  assert.deepEqual(project('DateTime', 'Placed').diagnostics, []);
+  for (const invalid of [project('String', 'Placed'), project('DateTime', 'Unknown')]) {
+    assert.equal(invalid.diagnostics[0].code, 'source-unresolved');
+  }
+});

@@ -70,7 +70,7 @@ domain FileUpload {
       reactsTo FileUploaded
   
       command MarkFileReferenced {
-        fileId: UUID id technical
+        fileId: UUID id technical from FileUploaded.fileId
         referencedByContext: String
         referencedByCommand: String
         referencedByCommandId: UUID?
@@ -117,15 +117,15 @@ domain FileUpload {
           filenameField originalFileName
           extensionFrom contentType
         }
-        fileId: UUID id technical
+        fileId: UUID id technical from UploadedFileCatalog.fileId
       }
   
       event FileDownloadAuthorized {
         fileId: UUID id technical
-        originalFileName: String
-        contentType: String?
-        sizeBytes: Long?
-        downloadUri: String
+        originalFileName: String portOutput
+        contentType: String? portOutput
+        sizeBytes: Long? portOutput
+        downloadUri: String portOutput
       }
   
       specification "Only Available Stored Files Can Be Downloaded" {
@@ -165,7 +165,7 @@ domain FileUpload {
       reactsTo FileUploaded
   
       command DiscardFile {
-        fileId: UUID id technical
+        fileId: UUID id technical from UploadedFileCatalog.fileId
         discardReason: String?
       }
   
@@ -208,14 +208,15 @@ domain FileUpload {
       reactsTo FileUploaded
   
       automation ExpireFileWhenRetentionElapsed {
-        on FileUploaded
-        condition fileExpired == true
+        on todo UploadedFileCatalog
+        condition expiresAt <= nowUtc
+        condition state == "Available"
         emits ExpireFile
       }
   
       command ExpireFile {
-        fileId: UUID id technical
-        expiredAt: DateTime
+        fileId: UUID id technical from UploadedFileCatalog.fileId
+        expiredAt: DateTime from UploadedFileCatalog.expiresAt
         expirationReason: String
       }
   
@@ -238,6 +239,7 @@ domain FileUpload {
           }
           when ExpireFile {
             fileId = "file-1"
+            expiredAt = "2026-07-25T12:00:00"
             expirationReason = "Retention window elapsed."
           }
           then FileExpired
@@ -263,7 +265,7 @@ domain FileUpload {
         eligible for DownloadFile when { UploadedFile.state != Discarded
           UploadedFile.state != Expired }
         exportable
-        fileId: UUID id
+        fileId: UUID id from FileUploaded.fileId, FileReferenced.fileId, FileDiscarded.fileId, FileExpired.fileId
         originalFileName: String display
         contentType: String?
         sizeBytes: Long?
@@ -271,16 +273,16 @@ domain FileUpload {
         fileLocation: String
         checksum: String?
         state: UploadedFile.State
-        uploadedAt: DateTime?
-        referencedAt: DateTime?
-        referencedByContext: String?
-        referencedByCommand: String?
+        uploadedAt: DateTime? from FileUploaded.metadata.timestamp
+        referencedAt: DateTime? from FileReferenced.metadata.timestamp
+        referencedByContext: String? from FileReferenced.referencedByContext
+        referencedByCommand: String? from FileReferenced.referencedByCommand
         referencedByCommandId: UUID?
-        discardedAt: DateTime?
+        discardedAt: DateTime? from FileDiscarded.metadata.timestamp
         discardReason: String?
-        expiresAt: DateTime?
-        expiredAt: DateTime?
-        expirationReason: String?
+        expiresAt: DateTime? from FileUploaded.expiresAt
+        expiredAt: DateTime? from FileExpired.expiredAt
+        expirationReason: String? from FileExpired.expirationReason
         subscribe FileUploaded
         subscribe FileReferenced
         subscribe FileDiscarded

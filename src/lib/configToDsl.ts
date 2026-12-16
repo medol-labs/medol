@@ -392,8 +392,8 @@ const appendSlice = (lines: string[], slice: ConfigSlice, indent: number): void 
     if (on) {
       lines.push(`${pad(elementIndent + 2)}on ${onKind === 'todo' ? 'todo ' : ''}${toDslId(on, onKind === 'todo' ? 'ReadModel' : 'Event')}`);
     }
-    if (processor.metadata?.condition) {
-      lines.push(`${pad(elementIndent + 2)}condition ${processor.metadata.condition}`);
+    for (const [key, expression] of Object.entries(processor.metadata ?? {})) {
+      if (/^condition\d*$/.test(key) && expression) lines.push(`${pad(elementIndent + 2)}condition ${expression}`);
     }
     if (processor.metadata?.uses) {
       lines.push(`${pad(elementIndent + 2)}uses ${processor.metadata.uses}`);

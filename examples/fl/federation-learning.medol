@@ -4711,35 +4711,8 @@ context TrainingOrchestration {
   slice FailTrainingRound {
     actor AggregationRuntime
 
-    automation FailRoundWhenRejectedUpdatesBreakQuorum {
-      on ModelUpdateSubmissionRejected
-      condition roundQuorumLost == true
-      emits FailTrainingRound
-    }
-
-    automation FailRoundWhenRuntimeExecutionFailureBreaksQuorum {
-      on RoundExecutionFailed
-      condition roundQuorumLost == true
-      emits FailTrainingRound
-    }
-
-    automation FailRoundWhenRuntimeExecutionStartFailureBreaksQuorum {
-      on RoundExecutionStartFailed
-      condition roundQuorumLost == true
-      emits FailTrainingRound
-    }
-
-    automation FailRoundWhenRuntimeExecutionStartRetryFailureBreaksQuorum {
-      on RoundExecutionStartRetryFailed
-      condition roundQuorumLost == true
-      emits FailTrainingRound
-    }
-
-    automation FailRoundWhenRuntimeExecutionRetryFailureBreaksQuorum {
-      on RoundExecutionRuntimeRetryFailed
-      condition roundQuorumLost == true
-      emits FailTrainingRound
-    }
+    // Fail only when terminal losses (rejected plans/updates or failed retries)
+    // make quorum impossible. Initial failures remain retryable.
 
     command FailTrainingRound {
       trainingJobId: UUID id technical

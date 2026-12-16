@@ -1,3 +1,4 @@
+import { builtinFieldSource } from './builtinFieldSources';
 import type { EmContext, EmElement, EmField, EmModel, EmSlice, MedolSourceRange } from './model';
 
 export interface LineageField {
@@ -140,6 +141,10 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
           result.links.push({ source, target: node.id, evidence, path });
         }
       };
+      const supplier = builtinFieldSource(model, context, element, field, section);
+      const subscriptions = element.kind === 'readmodel' ? incoming(element.id, ['updates']) : [];
+      const lifecycle = context.concepts.find(c => field.type === c.name + '.State' &&
+        subscriptions.some(s => s.slice?.resultingState && c.sliceIds.includes(s.slice.id)));
       if (field.mapping) {
         node.origin = field.mapping.kind === 'derived' ? 'derived' : 'mapping';
         node.reason = field.mapping.rule ?? (field.mapping.lookup ? 'Declared lookup; runtime lookup behavior is not verified.' : 'Explicit field mapping.');
@@ -148,6 +153,11 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
           addDiagnostic(node, 'source-missing', 'warning', 'Derivation has no structured source; a prose rule is not an executable dependency.');
         }
         for (const path of field.mapping.sources) {
+          if (path.endsWith('.metadata.timestamp') && field.type === 'DateTime' &&
+              subscriptions.some(s => s.element.name + '.metadata.timestamp' === path && s.element.kind === 'event')) {
+            node.reason = 'Projected from subscribed event timestamps: ' + field.mapping.sources.join(', ');
+            continue;
+          }
           // A fan-out alias refers to members of the explicitly declared source list.
           // Its lexical binding takes precedence over a board element with the same name.
           const bindings: Array<string | undefined> = [];
@@ -173,6 +183,11 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
             if (resolved.state && !field.mapping.calculation) addDiagnostic(node, 'state-history', 'warning', `Source ${path} references state history; current-state availability and merge behavior require review.`);
           }
         }
+      } else if (lifecycle) {
+        node.origin = 'derived';
+        node.reason = 'Projected from subscribed lifecycle transitions of ' + lifecycle.name + '.';
+      } else if (supplier) {
+        Object.assign(node, supplier);
       } else if (element.kind === 'event' && context.name === 'Scheduling' && model.capabilityImports?.some(i => i.name === 'Scheduling')) {
         node.origin = 'generated';
         node.reason = 'Supplied by the built-in scheduling decision using authoritative event-sourced state.';

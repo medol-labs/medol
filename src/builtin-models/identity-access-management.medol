@@ -52,7 +52,7 @@ domain IdentityAccessManagement {
       reactsTo UserAccountReactivated
 
       command DeactivateUserAccount {
-        userAccountId: UUID id technical
+        userAccountId: UUID id technical from UserAccountCatalog.userAccountId
         reason: String
       }
 
@@ -68,7 +68,7 @@ domain IdentityAccessManagement {
       actor IdentityAdministrator
       reactsTo UserAccountDeactivated
       command ReactivateUserAccount {
-        userAccountId: UUID id technical
+        userAccountId: UUID id technical from UserAccountCatalog.userAccountId
         reason: String
       }
       event UserAccountReactivated {
@@ -84,11 +84,11 @@ domain IdentityAccessManagement {
       port
 
       command GenerateUserAccountLoginPassword {
-        userAccountId: UUID id technical
+        userAccountId: UUID id technical from UserAccountCatalog.userAccountId
         passwordResetRequired: Boolean
 
         result {
-          temporaryPassword: String technical
+          temporaryPassword: String technical portOutput
         }
       }
 
@@ -190,13 +190,13 @@ domain IdentityAccessManagement {
       event PermissionGrantedToRole {
         roleId: UUID id technical
         roleCode: String
-        permissionCode: String
+        permissionCode: String from GrantPermissionToRole.permissionCodes
       }
 
       event PermissionRevokedFromRole {
-        roleId: UUID id technical
-        roleCode: String
-        permissionCode: String
+        roleId: UUID id technical from PermissionGrantedToRole.roleId
+        roleCode: String from PermissionGrantedToRole.roleCode
+        permissionCode: String from PermissionGrantedToRole.permissionCode
       }
 
       state Registered
@@ -215,12 +215,12 @@ domain IdentityAccessManagement {
 
       event RoleAssignedToUser {
         userAccountId: UUID id technical
-        roleCode: String
+        roleCode: String from AssignRoleToUser.roleCodes
       }
 
       event RoleUnassignedFromUser {
-        userAccountId: UUID id technical
-        roleCode: String
+        userAccountId: UUID id technical from RoleAssignedToUser.userAccountId
+        roleCode: String from RoleAssignedToUser.roleCode
       }
 
 
@@ -240,7 +240,7 @@ domain IdentityAccessManagement {
         tokenName: String
 
         result {
-          apiToken: String technical
+          apiToken: String technical portOutput
         }
       }
 
@@ -251,7 +251,7 @@ domain IdentityAccessManagement {
         tokenName: String
         tokenPrefix: String portOutput
         tokenDigest: String portOutput technical
-        issuedAt: LocalDateTime
+        issuedAt: LocalDateTime portOutput
         roles: String[] portOutput
         permissions: String[] portOutput
       }
@@ -320,8 +320,9 @@ domain IdentityAccessManagement {
 
       readmodel UserAccountCatalog[] {
         eligible when { UserAccount.state == Active }
+        eligible for ReactivateUserAccount when { UserAccount.state == Deactivated }
         exportable
-        userAccountId: UUID id
+        userAccountId: UUID id from UserAccountRegistered.userAccountId, UserAccountLoginPasswordGenerated.userAccountId, UserAccountProfileUpdated.userAccountId, UserAccountPasswordChanged.userAccountId, UserAccountReactivated.userAccountId, UserAccountDeactivated.userAccountId
         username: String display
         displayName: String?
         contactEmail: String?

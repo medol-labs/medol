@@ -1346,7 +1346,7 @@ const parseElementMetadata = (node: AstCommand | AstEvent | AstReadModel | AstAu
       }
     });
     (node.elements ?? []).filter(isCondition).forEach((condition, index) => {
-      metadata[index === 0 ? 'condition' : `condition${index + 1}`] = formatLiteral(condition.expression);
+      metadata[index === 0 ? 'condition' : `condition${index + 1}`] = formatCondition(condition.expression);
     });
     (node.elements ?? []).filter(isFanOut).forEach((fanOut, index) => {
       const prefix = index === 0 ? '' : `${index + 1}`;
@@ -1434,6 +1434,12 @@ const collectElementEdges = (
       }
     }
   }
+};
+
+const formatCondition = (value: Expression): string => {
+  if (isStringLiteral(value)) return JSON.stringify(value.value);
+  if (isBinaryExpr(value)) return `${formatCondition(value.left)} ${value.operator} ${formatCondition(value.right)}`;
+  return formatLiteral(value);
 };
 
 const formatLiteral = (value: Expression): string => {

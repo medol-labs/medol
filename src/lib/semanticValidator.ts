@@ -2,6 +2,8 @@ import { accessPolicyDiagnostics } from './accessPolicies';
 import {
   isAssertValidation,
   isAutomation,
+  isAutomationTrigger,
+  isCondition,
   isBinaryExpr,
   isBooleanLiteral,
   isCommand,
@@ -632,6 +634,26 @@ const validateAstSlice = (
   }
 
   for (const automation of (astSlice.elements ?? []).filter(isAutomation)) {
+    for (const trigger of automation.elements.filter(isAutomationTrigger)) {
+      const name = trigger.todo?.$refText ?? trigger.event?.$refText;
+      const source = name && symbols.elements.get(name)?.find(item => item.kind === (trigger.todo ? 'readmodel' : 'event'));
+      if (!source) continue;
+      const check = (expr: Expression): void => {
+        if (isBinaryExpr(expr)) {
+          check(expr.left);
+          const left = isRefExpr(expr.left) ? fieldSourceText(expr.left.ref) : undefined;
+          if (trigger.todo && expr.operator === '<=' && isRefExpr(expr.right) && fieldSourceText(expr.right.ref) === 'nowUtc'
+              && source.fields.some(f => f.name === left && f.type === 'DateTime')) return;
+          check(expr.right);
+        } else if (isRefExpr(expr)) {
+          const path = fieldSourceText(expr.ref);
+          if (!source.fields.some(f => f.name === path)) {
+            diagnostics.push(`Automation ${automation.name}: condition references unknown field ${name}.${path}.`);
+          }
+        }
+      };
+      for (const condition of automation.elements.filter(isCondition)) check(condition.expression);
+    }
     for (const fanOut of (automation.elements ?? []).filter(isFanOut)) {
       const resolved = resolveFieldSource(fanOut.source, symbols);
       const sourceText = fieldSourceText(fanOut.source);

@@ -50,7 +50,7 @@ context DataExchange {
     }
 
     readmodel DataImportJobCatalog[] {
-      dataImportJobId: UUID id
+      dataImportJobId: UUID id from DataImportRequested.dataImportJobId, DataImportProcessingStarted.dataImportJobId, DataImportCompleted.dataImportJobId, DataImportFailed.dataImportJobId
       commandName: String query
       resourceName: String query
       originalFileName: String display
@@ -58,18 +58,18 @@ context DataExchange {
       requestedLocale: String?
       requestedAt: DateTime
       requestHash: String
-      status: String query
+      status: String query from DataImportRequested.status, DataImportProcessingStarted.status, DataImportCompleted.status, DataImportFailed.status
       state: DataImportJob.State query
       subscribe DataImportRequested
       subscribe DataImportProcessingStarted
       subscribe DataImportCompleted
       subscribe DataImportFailed
 
-      totalRows: Long?
-      successRows: Long?
-      failedRows: Long?
+      totalRows: Long? from DataImportProcessingStarted.totalRows, DataImportCompleted.totalRows
+      successRows: Long? from DataImportCompleted.successRows
+      failedRows: Long? from DataImportCompleted.failedRows
       failureIndexPath: String?
-      errorMessage: Text?
+      errorMessage: Text? from DataImportFailed.errorMessage
     }
   }
 
@@ -103,7 +103,7 @@ context DataExchange {
     reactsTo DataImportProcessingStarted
 
     command CompleteDataImport {
-      dataImportJobId: UUID id
+      dataImportJobId: UUID id from DataImportProcessingStarted.dataImportJobId
       totalRows: Long
       successRows: Long
       failedRows: Long
@@ -137,7 +137,7 @@ context DataExchange {
     reactsTo DataImportProcessingStarted
 
     command FailDataImport {
-      dataImportJobId: UUID id
+      dataImportJobId: UUID id from DataImportRequested.dataImportJobId, DataImportProcessingStarted.dataImportJobId
       errorMessage: Text
       status: String
     }
@@ -209,7 +209,7 @@ context DataExchange {
     }
 
     readmodel DataExportJobCatalog[] {
-      dataExportJobId: UUID id
+      dataExportJobId: UUID id from DataExportRequested.dataExportJobId, DataExportProcessingStarted.dataExportJobId, DataExportCompleted.dataExportJobId, DataExportFailed.dataExportJobId
       resourceName: String display
       criteriaJson: Text
       sortJson: Text
@@ -218,18 +218,18 @@ context DataExchange {
       requestedAt: DateTime
       snapshotUpperBound: DateTime
       requestHash: String
-      status: String query
+      status: String query from DataExportRequested.status, DataExportProcessingStarted.status, DataExportCompleted.status, DataExportFailed.status
       state: DataExportJob.State query
       subscribe DataExportRequested
       subscribe DataExportProcessingStarted
       subscribe DataExportCompleted
       subscribe DataExportFailed
 
-      fileName: String?
-      filePath: String?
-      downloadUri: String?
-      rowCount: Long?
-      errorMessage: Text?
+      fileName: String? from DataExportRequested.fileName, DataExportCompleted.fileName
+      filePath: String? from DataExportCompleted.filePath
+      downloadUri: String? from DataExportCompleted.downloadUri
+      rowCount: Long? from DataExportCompleted.rowCount
+      errorMessage: Text? from DataExportFailed.errorMessage
 
       eligible for DownloadDataExportFile when {
         DataExportJob.state == Completed
@@ -265,7 +265,7 @@ context DataExchange {
     reactsTo DataExportProcessingStarted
 
     command CompleteDataExport {
-      dataExportJobId: UUID id
+      dataExportJobId: UUID id from DataExportProcessingStarted.dataExportJobId
       fileName: String
       filePath: String
       downloadUri: String
@@ -299,7 +299,7 @@ context DataExchange {
     reactsTo DataExportProcessingStarted
 
     command FailDataExport {
-      dataExportJobId: UUID id
+      dataExportJobId: UUID id from DataExportRequested.dataExportJobId, DataExportProcessingStarted.dataExportJobId
       errorMessage: Text
       status: String
     }
@@ -332,9 +332,9 @@ context DataExchange {
         uriField downloadUri
         filenameField fileName
       }
-      dataExportJobId: UUID id technical
-      fileName: String technical
-      downloadUri: String technical
+      dataExportJobId: UUID id technical from DataExportJobCatalog.dataExportJobId
+      fileName: String technical from DataExportJobCatalog.fileName
+      downloadUri: String technical from DataExportJobCatalog.downloadUri
     }
 
     event DataExportFileDownloadAuthorized {

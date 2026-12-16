@@ -78,7 +78,7 @@ context SystemNotification {
     reactsTo SystemNotificationPublished
 
     command MarkSystemNotificationRead {
-      notificationId: UUID id technical
+      notificationId: UUID id technical from SystemNotificationCatalog.notificationId
       recipientUserId: String
       readAt: DateTime
     }
@@ -108,8 +108,8 @@ context SystemNotification {
 
   slice SystemNotificationCatalog {
     readmodel SystemNotificationCatalog[] {
-      notificationId: UUID id
-      recipientUserId: String query
+      notificationId: UUID id from SystemNotificationPublished.notificationId, SystemNotificationRead.notificationId
+      recipientUserId: String query from SystemNotificationPublished.recipientUserId, SystemNotificationRead.recipientUserId, AllSystemNotificationsRead.recipientUserId
       recipientRole: String? query
       category: NotificationCategory query
       severity: NotificationSeverity query
@@ -122,7 +122,7 @@ context SystemNotification {
       targetRoute: String?
       toastPolicy: NotificationToastPolicy
       publishedAt: DateTime
-      readAt: DateTime?
+      readAt: DateTime? from SystemNotificationRead.readAt, AllSystemNotificationsRead.readAt
       state: SystemNotification.State query
       subscribe SystemNotificationPublished
       subscribe SystemNotificationRead
