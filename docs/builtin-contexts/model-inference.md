@@ -75,6 +75,9 @@ medol:
       control: { dispatch: IMMEDIATE, concurrency: 1 }
   inference:
     execution: { submit: background, interactive: fast, batch: background, control: control }
+    observation:
+      interactive: { initial-ms: 100, max-ms: 1000 }
+      batch: { initial-ms: 1000, max-ms: 5000 }
     limits:
       interactive: { per-second: 10, max-in-flight: 2 }
       batch: { per-second: 2, max-in-flight: 1 }
@@ -87,6 +90,18 @@ medol:
 同级工作先按到期时间、再按入队序号领取。限额用完时保留待提交工作，不消耗新的尝试次数，原截止时间继续生效。不可用的下游可能长时间占满在途名额，部署时应监控各等级积压和未确认尝试。独立线程池和配额不保证下游 GPU 资源独占。
 
 升级时先停止旧 Worker，应用 `V2026121602__inference_admission.sql` 后再启动新版。迁移保留原工作项、租约、回执和到期时间，旧在途尝试保守计入 BATCH。待提交项的等级若与冻结任务不同，将在发送前重新路由。不要让不检查配额的旧 Worker 和新版同时消费。
+
+### 异步回执与结果观察
+
+使用任务等级的工程需要在启动新版 Worker 前应用 `V2026121603__inference_observation.sql`。该迁移保留原到期时间和租约，新增观察轮次和已接受的最大通知序号。
+
+ASYNC 任务收到 accepted 或 running 后，INTERACTIVE 首次等待 100 ms，随后为 200、400、800 ms，之后每次最多等待 1 秒。BATCH 从 1 秒起步，逐步延长至 5 秒。每次等待从本次处理完成开始计算。配置必须满足 `1 <= initial-ms <= max-ms <= 86400000`。通信异常或不匹配的回执使用该等级的最大间隔。剩余时间较短时将下次核对安排在截止点，超过期限的已发送任务每 30 秒核对一次。截止时间不代表远端已经停止。
+
+控制通道使用 IMMEDIATE 时，在每次处理后按队列中最早的待观察时间设置一个定时器，更早的工作到来可提前唤醒。QUEUED 仍按扫描周期处理。数据库租约决定谁能执行，时间间隔不包含线程排队和远端响应开销。进程重启或跨副本错过提示后，扫描按已保存的到期时间恢复。ObserveDueInferences 只触发扫描，保留尚未到期的退避时间。
+
+如提供方支持回调，业务系统可在手写适配器中注入 `InferenceObservationHints`，完成来源认证后调用 `request(providerKey, taskId, attemptId, executionId, sequence)`。providerKey 应来自经认证的服务身份。每次尝试使用独立的非负递增序号。存在远端句柄时必须传入同一 executionId。该方法只接受当前异步任务的有效尝试，重复、乱序、取消中和已结束的通知返回 false。提交或观察期间到达的更新会在释放租约后再次触发核对。
+
+生成器不开放公共回调 URL。通知只提前查询，不能上传结果或修改任务状态。Worker 通过冻结的提供方核对，继续校验尝试、远端句柄、实际版本和输出契约。丢失提交响应时按原 attemptId 核对，不自动重发提交。若远端无法按尝试编号查找未知提交，需要人工核对。
 
 ### HTTP 协议
 
