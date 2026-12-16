@@ -27,7 +27,7 @@ MEDOL 将内置模块的导入统一导出到 `codegen-model.json` 的 `capabili
 | `ai-integration` | `AiIntegration` | [业务 AI 集成](ai-integration.md) |
 | `model-integration` | `ModelIntegration` | [模型服务目录与接入（Axon5、Refine）](model-integration.md) |
 | `model-inference` | `ModelInference` | [模型推理（建模与 Axon5 运行时）](model-inference.md) |
-| `model-streaming-inference` | `ModelStreamingInference` | [流式绑定定义与目录导出](model-integration.md#流式绑定导出p2-b2) |
+| `model-streaming-inference` | `ModelStreamingInference` | [流式推理能力与绑定](model-streaming-inference.md) |
 
 ## 待完善清单
 

@@ -3,6 +3,17 @@ domain ModelStreamingInference {
   default access StreamingCatalogAccess
 
   context ModelStreamingInference {
+    enum StreamProcessingMode {
+      STATELESS
+      STATEFUL
+    }
+
+    enum StreamCorrelationMode {
+      PER_FRAME
+      WINDOW
+      STREAM
+    }
+
     enum StreamingExecutionMode {
       REPEATED_UNARY
       NATIVE_STREAM
@@ -26,13 +37,171 @@ domain ModelStreamingInference {
 
     note "Manual and directory-backed providers share one binding lifecycle. Resolve the enabled capability before defining a revision. Keep the optional model route separate from the capability schema digest."
 
+    note "A versioned operation identifies an immutable stream contract. Its digest covers both schemas, formats, processing mode, correlation and skipping permission. No endpoint, credential, frame or session policy belongs to this contract."
+    risk "Serialize activation by capability against authoritative state. A disabled capability blocks new use even when its binding remains active. Disabling a binding never changes an existing session snapshot."
+
+    slice DefineStreamingCapability {
+      actor StreamingAdministrator
+      port
+      startsLifecycle
+      command DefineStreamingCapability {
+        capabilityId: UUID id generated technical
+        operation: String
+        inputSchema: Text
+        outputSchema: Text
+        inputFormat: String
+        outputFormat: String
+        processingMode: StreamProcessingMode
+        correlationMode: StreamCorrelationMode
+        allowsFrameSkipping: Boolean
+      }
+      event StreamingCapabilityDefined {
+        capabilityId: UUID id
+        operation: String
+        inputSchema: Text
+        outputSchema: Text
+        inputFormat: String
+        outputFormat: String
+        processingMode: StreamProcessingMode
+        correlationMode: StreamCorrelationMode
+        allowsFrameSkipping: Boolean
+        schemaDigest: String portOutput
+      }
+      state Draft
+      specification "Define streaming capability" {
+        rule """Require a unique versioned operation, nonblank format identifiers and self-contained JSON schemas. Compute a canonical digest on the server. Each contract change requires a new operation version."""
+        expression {
+          unique StreamingCapability.operation
+          assert DefineStreamingCapability.operation != ""
+          assert DefineStreamingCapability.inputFormat != ""
+          assert DefineStreamingCapability.outputFormat != ""
+        }
+        scenario "New contract" {
+          when DefineStreamingCapability { operation = "segment.stream.v1" inputSchema = "{}" outputSchema = "{}" inputFormat = "image" outputFormat = "mask" }
+          then StreamingCapabilityDefined
+        }
+        scenario "Operation already exists" {
+          given StreamingCapabilityDefined { operation = "segment.stream.v1" }
+          when DefineStreamingCapability { operation = "segment.stream.v1" }
+          then reject "Duplicate operation"
+        }
+        scenario "Missing operation" {
+          when DefineStreamingCapability { operation = "" }
+          then reject "Missing operation"
+        }
+        scenario "Missing inputFormat" {
+          when DefineStreamingCapability { inputFormat = "" }
+          then reject "Missing inputFormat"
+        }
+        scenario "Missing outputFormat" {
+          when DefineStreamingCapability { outputFormat = "" }
+          then reject "Missing outputFormat"
+        }
+      }
+      specification "Validate schemas" {
+        scenario "Invalid input schema" {
+          when DefineStreamingCapability { inputSchema = "invalid" }
+          then reject "Invalid schema"
+        }
+      }
+    }
+
+    slice EnableStreamingCapability {
+      actor StreamingAdministrator
+      reactsTo StreamingCapabilityDefined
+      reactsTo StreamingCapabilityDisabled
+      command EnableStreamingCapability {
+        capabilityId: UUID id from StreamingCapabilityCatalog.capabilityId
+      }
+      event StreamingCapabilityEnabled {
+        capabilityId: UUID id from StreamingCapabilityDefined.capabilityId
+        operation: String from StreamingCapabilityDefined.operation
+        inputSchema: Text from StreamingCapabilityDefined.inputSchema
+        outputSchema: Text from StreamingCapabilityDefined.outputSchema
+        inputFormat: String from StreamingCapabilityDefined.inputFormat
+        outputFormat: String from StreamingCapabilityDefined.outputFormat
+        processingMode: StreamProcessingMode from StreamingCapabilityDefined.processingMode
+        correlationMode: StreamCorrelationMode from StreamingCapabilityDefined.correlationMode
+        allowsFrameSkipping: Boolean from StreamingCapabilityDefined.allowsFrameSkipping
+        schemaDigest: String from StreamingCapabilityDefined.schemaDigest
+      }
+      state Enabled
+      specification "EnableStreamingCapability contract" {
+        rule """Enable the original contract without rewriting it. Re-enabling restores eligibility for any still active binding."""
+        scenario "Success" {
+          given StreamingCapabilityDefined
+          when EnableStreamingCapability
+          then StreamingCapabilityEnabled
+        }
+        scenario "Restore a disabled capability" {
+          given StreamingCapabilityDefined
+          given StreamingCapabilityEnabled
+          given StreamingCapabilityDisabled
+          when EnableStreamingCapability
+          then StreamingCapabilityEnabled
+        }
+      }
+    }
+
+    slice DisableStreamingCapability {
+      actor StreamingAdministrator
+      reactsTo StreamingCapabilityEnabled
+      command DisableStreamingCapability {
+        capabilityId: UUID id from StreamingCapabilityCatalog.capabilityId
+      }
+      event StreamingCapabilityDisabled {
+        capabilityId: UUID id from StreamingCapabilityDefined.capabilityId
+        operation: String from StreamingCapabilityDefined.operation
+        inputSchema: Text from StreamingCapabilityDefined.inputSchema
+        outputSchema: Text from StreamingCapabilityDefined.outputSchema
+        inputFormat: String from StreamingCapabilityDefined.inputFormat
+        outputFormat: String from StreamingCapabilityDefined.outputFormat
+        processingMode: StreamProcessingMode from StreamingCapabilityDefined.processingMode
+        correlationMode: StreamCorrelationMode from StreamingCapabilityDefined.correlationMode
+        allowsFrameSkipping: Boolean from StreamingCapabilityDefined.allowsFrameSkipping
+        schemaDigest: String from StreamingCapabilityDefined.schemaDigest
+      }
+      state Disabled
+      specification "DisableStreamingCapability contract" {
+        rule """Block new definitions, activations and sessions for this capability. Keep existing bindings and frozen session snapshots intact."""
+        scenario "Success" {
+          given StreamingCapabilityDefined
+          given StreamingCapabilityEnabled
+          when DisableStreamingCapability
+          then StreamingCapabilityDisabled
+        }
+      }
+    }
+
+    slice StreamingCapabilityCatalog {
+      actor StreamingAdministrator
+      readmodel StreamingCapabilityCatalog[] {
+        capabilityId: UUID id from StreamingCapabilityDefined.capabilityId, StreamingCapabilityEnabled.capabilityId, StreamingCapabilityDisabled.capabilityId
+        operation: String display query from StreamingCapabilityDefined.operation, StreamingCapabilityEnabled.operation, StreamingCapabilityDisabled.operation
+        inputSchema: Text from StreamingCapabilityDefined.inputSchema, StreamingCapabilityEnabled.inputSchema, StreamingCapabilityDisabled.inputSchema
+        outputSchema: Text from StreamingCapabilityDefined.outputSchema, StreamingCapabilityEnabled.outputSchema, StreamingCapabilityDisabled.outputSchema
+        inputFormat: String from StreamingCapabilityDefined.inputFormat, StreamingCapabilityEnabled.inputFormat, StreamingCapabilityDisabled.inputFormat
+        outputFormat: String from StreamingCapabilityDefined.outputFormat, StreamingCapabilityEnabled.outputFormat, StreamingCapabilityDisabled.outputFormat
+        processingMode: StreamProcessingMode query from StreamingCapabilityDefined.processingMode, StreamingCapabilityEnabled.processingMode, StreamingCapabilityDisabled.processingMode
+        correlationMode: StreamCorrelationMode query from StreamingCapabilityDefined.correlationMode, StreamingCapabilityEnabled.correlationMode, StreamingCapabilityDisabled.correlationMode
+        allowsFrameSkipping: Boolean from StreamingCapabilityDefined.allowsFrameSkipping, StreamingCapabilityEnabled.allowsFrameSkipping, StreamingCapabilityDisabled.allowsFrameSkipping
+        schemaDigest: String from StreamingCapabilityDefined.schemaDigest, StreamingCapabilityEnabled.schemaDigest, StreamingCapabilityDisabled.schemaDigest
+        state: StreamingCapability.State query generated
+        subscribe StreamingCapabilityDefined
+        subscribe StreamingCapabilityEnabled
+        subscribe StreamingCapabilityDisabled
+        eligible for DefineStreamingBinding when { StreamingCapability.state == Enabled }
+        eligible for DisableStreamingCapability when { StreamingCapability.state == Enabled }
+      }
+    }
+
     slice DefineStreamingBinding {
       actor StreamingAdministrator
       port
       startsLifecycle
       command DefineStreamingBinding {
         bindingId: UUID id generated technical
-        capabilityId: UUID
+        capabilityId: UUID from StreamingCapabilityCatalog.capabilityId
         revision: Long
         providerKey: String
         modelVersion: String
@@ -58,7 +227,7 @@ domain ModelStreamingInference {
       }
       state Draft
       specification "Define streaming binding" {
-        rule """Resolve operation and schema digest from an enabled capability. Validate input and output formats, state handling, frame skipping, positive policy limits and execution mode against the provider. A directory binding must pin a published route with actual version evidence and respect its limits and warmup requirement."""
+        rule """Resolve operation and schema digest from an enabled capability. Validate input and output formats, state handling, frame skipping, positive policy limits and execution mode against the provider. Require BLOCK when skipping is forbidden. Stateful or windowed processing requires ordered native streaming with one frame and one batch element at a time. A directory binding must pin a published route with actual version evidence and respect its limits and warmup requirement."""
         expression {
           unique (StreamingBinding.capabilityId, StreamingBinding.revision)
           assert DefineStreamingBinding.revision > 0
@@ -99,9 +268,117 @@ domain ModelStreamingInference {
       }
     }
 
+    slice ActivateStreamingBinding {
+      actor StreamingAdministrator
+      reactsTo StreamingBindingDefined
+      command ActivateStreamingBinding {
+        bindingId: UUID id from StreamingBindingCatalog.bindingId
+      }
+      event StreamingBindingActivated {
+        bindingId: UUID id from StreamingBindingDefined.bindingId
+        capabilityId: UUID from StreamingBindingDefined.capabilityId
+        operation: String from StreamingBindingDefined.operation
+        schemaDigest: String from StreamingBindingDefined.schemaDigest
+        revision: Long from StreamingBindingDefined.revision
+        providerKey: String from StreamingBindingDefined.providerKey
+        modelVersion: String from StreamingBindingDefined.modelVersion
+        executionMode: StreamingExecutionMode from StreamingBindingDefined.executionMode
+        maxInFlightFrames: Int from StreamingBindingDefined.maxInFlightFrames
+        maxBatchSize: Int from StreamingBindingDefined.maxBatchSize
+        warmupRequired: Boolean from StreamingBindingDefined.warmupRequired
+        defaultPolicy: StreamPolicy from StreamingBindingDefined.defaultPolicy
+      }
+      state Active
+      specification "ActivateStreamingBinding contract" {
+        rule """Recheck the enabled capability, frozen contract, policy and provider. Directory routes must still be published. Allow only one active revision per capability. Disable the previous revision before switching."""
+        scenario "Success" {
+          given StreamingBindingDefined
+          when ActivateStreamingBinding
+          then StreamingBindingActivated
+        }
+        scenario "Another revision is active" {
+          given StreamingBindingDefined { revision = 2 capabilityId = "00000000-0000-4000-8000-000000000003" }
+          given StreamingBindingActivated { revision = 1 capabilityId = "00000000-0000-4000-8000-000000000003" }
+          when ActivateStreamingBinding
+          then reject "Another revision is active"
+        }
+      }
+    }
+
+    slice DisableStreamingBinding {
+      actor StreamingAdministrator
+      reactsTo StreamingBindingActivated
+      command DisableStreamingBinding {
+        bindingId: UUID id from StreamingBindingCatalog.bindingId
+      }
+      event StreamingBindingDisabled {
+        bindingId: UUID id from StreamingBindingDefined.bindingId
+        capabilityId: UUID from StreamingBindingDefined.capabilityId
+        operation: String from StreamingBindingDefined.operation
+        schemaDigest: String from StreamingBindingDefined.schemaDigest
+        revision: Long from StreamingBindingDefined.revision
+        providerKey: String from StreamingBindingDefined.providerKey
+        modelVersion: String from StreamingBindingDefined.modelVersion
+        executionMode: StreamingExecutionMode from StreamingBindingDefined.executionMode
+        maxInFlightFrames: Int from StreamingBindingDefined.maxInFlightFrames
+        maxBatchSize: Int from StreamingBindingDefined.maxBatchSize
+        warmupRequired: Boolean from StreamingBindingDefined.warmupRequired
+        defaultPolicy: StreamPolicy from StreamingBindingDefined.defaultPolicy
+      }
+      state Disabled
+      specification "DisableStreamingBinding contract" {
+        rule """Release the active slot even if the capability is disabled or the route retired. Preserve the original route and policy. A disabled binding is terminal."""
+        scenario "Success" {
+          given StreamingBindingDefined
+          given StreamingBindingActivated
+          when DisableStreamingBinding
+          then StreamingBindingDisabled
+        }
+      }
+    }
+
+    slice StreamingBindingCatalog {
+      actor StreamingAdministrator
+      readmodel StreamingBindingCatalog[] {
+        bindingId: UUID id from StreamingBindingDefined.bindingId, StreamingBindingActivated.bindingId, StreamingBindingDisabled.bindingId
+        capabilityId: UUID query from StreamingBindingDefined.capabilityId, StreamingBindingActivated.capabilityId, StreamingBindingDisabled.capabilityId
+        operation: String display query from StreamingBindingDefined.operation, StreamingBindingActivated.operation, StreamingBindingDisabled.operation
+        schemaDigest: String from StreamingBindingDefined.schemaDigest, StreamingBindingActivated.schemaDigest, StreamingBindingDisabled.schemaDigest
+        revision: Long from StreamingBindingDefined.revision, StreamingBindingActivated.revision, StreamingBindingDisabled.revision
+        providerKey: String query from StreamingBindingDefined.providerKey, StreamingBindingActivated.providerKey, StreamingBindingDisabled.providerKey
+        modelVersion: String query from StreamingBindingDefined.modelVersion, StreamingBindingActivated.modelVersion, StreamingBindingDisabled.modelVersion
+        executionMode: StreamingExecutionMode query from StreamingBindingDefined.executionMode, StreamingBindingActivated.executionMode, StreamingBindingDisabled.executionMode
+        maxInFlightFrames: Int from StreamingBindingDefined.maxInFlightFrames, StreamingBindingActivated.maxInFlightFrames, StreamingBindingDisabled.maxInFlightFrames
+        maxBatchSize: Int from StreamingBindingDefined.maxBatchSize, StreamingBindingActivated.maxBatchSize, StreamingBindingDisabled.maxBatchSize
+        warmupRequired: Boolean from StreamingBindingDefined.warmupRequired, StreamingBindingActivated.warmupRequired, StreamingBindingDisabled.warmupRequired
+        defaultPolicy: StreamPolicy from StreamingBindingDefined.defaultPolicy, StreamingBindingActivated.defaultPolicy, StreamingBindingDisabled.defaultPolicy
+        state: StreamingBinding.State query generated
+        subscribe StreamingBindingDefined
+        subscribe StreamingBindingActivated
+        subscribe StreamingBindingDisabled
+        eligible for ActivateStreamingBinding when { StreamingBinding.state == Draft }
+        eligible for DisableStreamingBinding when { StreamingBinding.state == Active }
+      }
+    }
+
+    concept StreamingCapability {
+      state Draft
+      state Enabled
+      state Disabled
+      slice DefineStreamingCapability
+      slice EnableStreamingCapability
+      slice DisableStreamingCapability
+      slice StreamingCapabilityCatalog
+    }
+
     concept StreamingBinding {
       state Draft
+      state Active
+      state Disabled
       slice DefineStreamingBinding
+      slice ActivateStreamingBinding
+      slice DisableStreamingBinding
+      slice StreamingBindingCatalog
     }
   }
 }

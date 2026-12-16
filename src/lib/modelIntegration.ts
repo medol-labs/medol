@@ -28,7 +28,7 @@ const streamingBinding = {
   command: 'DefineStreamingBinding',
   event: 'StreamingBindingDefined',
   snapshotType: 'ModelStreamingRouteSnapshot',
-  snapshotEvents: ['StreamingBindingDefined'],
+  snapshotEvents: ['StreamingBindingDefined', 'StreamingBindingActivated', 'StreamingBindingDisabled'],
   inputs: ['capabilityId', 'modelRevisionId', 'revision', 'executionMode', 'maxInFlightFrames', 'maxBatchSize', 'defaultPolicy'],
   fromCapability: ['operation', 'schemaDigest'],
   fromRoute: ['providerKey', 'modelVersion', 'warmupRequired'],

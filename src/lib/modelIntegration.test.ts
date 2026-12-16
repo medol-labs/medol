@@ -230,7 +230,10 @@ test('streaming contract resolves real binding fields, route limits, modes and s
   assert.equal(binding.entry, 'DefineIntegratedStreamingBinding');
   const define = m.slices.find(s => s.context === binding.context && s.commands.some(c => c.name === binding.command))!;
   assert.equal(define.events[0].name, binding.event);
-  assert.deepEqual(binding.snapshotEvents, [binding.event]);
+  assert.deepEqual(binding.snapshotEvents, [binding.event, 'StreamingBindingActivated', 'StreamingBindingDisabled']);
+  for (const event of binding.snapshotEvents) {
+    assert(m.slices.some(s => s.context === binding.context && s.events.some(e => e.name === event)));
+  }
   assert.deepEqual(define.events[0].fields.filter(f => f.portOutput).map(f => f.name), binding.fromCapability);
   assert.deepEqual([...binding.inputs.filter(k => k !== 'modelRevisionId'), ...binding.fromRoute].sort(),
     define.commands[0].fields.filter(f => !f.generated).map(f => f.name).sort());
@@ -266,4 +269,34 @@ test('streaming declarations reject missing, spoofed, remote or malformed provid
     assert.match(model.diagnostics.join('\n'), /ModelIntegration:/);
     assert.throws(() => modelToCodegenModel(model), /ModelIntegration:/);
   }
+});
+
+test('streaming catalogs preserve immutable snapshots and independent lifecycles without a directory', () => {
+  const m = build(streaming);
+  assert.equal(m.modelIntegration, undefined);
+  assert.equal(m.slices.length, 8);
+  for (const [concept, paths, events] of [
+    ['StreamingCapability', ['->Draft','Draft->Enabled','Disabled->Enabled','Enabled->Disabled'], ['Defined','Enabled','Disabled']],
+    ['StreamingBinding', ['->Draft','Draft->Active','Active->Disabled'], ['Defined','Activated','Disabled']]
+  ] as const) {
+    const transitions = m.transitions.filter(t => t.owner.name === concept && t.to);
+    assert.deepEqual(transitions.flatMap(t => (t.fromStates ?? [t.from ?? '']).map(from => from + '->' + t.to)).sort(), [...paths].sort());
+    const snapshots = events.map(action => m.slices.flatMap(s => s.events).find(e => e.name === concept + action)!);
+    const catalog = m.slices.flatMap(s => s.readmodels).find(r => r.name === concept + 'Catalog')!;
+    const shape = snapshots[0].fields.map(f => [f.name, f.type]);
+    for (const e of snapshots.slice(1)) {
+      assert.deepEqual(e.fields.map(f => [f.name, f.type]), shape);
+      for (const f of e.fields) assert.deepEqual(f.source?.from, [concept + 'Defined.' + f.name]);
+    }
+    assert.deepEqual(catalog.fields.filter(f => f.name !== 'state').map(f => [f.name, f.type]), shape);
+    for (const f of catalog.fields.filter(f => f.name !== 'state')) {
+      assert.deepEqual(f.source?.from, snapshots.map(e => e.name + '.' + f.name));
+    }
+  }
+  const definition = m.slices.find(s => s.name === 'DefineStreamingCapability')!;
+  assert.deepEqual(definition.events[0].fields.filter(f => f.portOutput).map(f => f.name), ['schemaDigest']);
+  assert.deepEqual(definition.commands[0].fields.filter(f => !f.generated).map(f => f.name),
+    ['operation','inputSchema','outputSchema','inputFormat','outputFormat','processingMode','correlationMode','allowsFrameSkipping']);
+  assert.deepEqual(m.slices.find(s => s.name === 'DefineStreamingBinding')!.commands[0].fields
+    .find(f => f.name === 'capabilityId')?.source?.from, ['StreamingCapabilityCatalog.capabilityId']);
 });

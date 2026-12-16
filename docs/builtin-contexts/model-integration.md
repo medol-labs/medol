@@ -95,7 +95,7 @@ extend Models {
 | boundedByCapabilities、requiresActualVersion | 绑定不得超过模型声明的在途帧和批大小上限，并要求真实版本证据 |
 | snapshotType、snapshotEvents | 在绑定定义事件上冻结 ModelStreamingRouteSnapshot |
 
-本阶段的流式模块提供绑定定义及其 Draft 状态。能力目录、激活和会话生命周期尚待补齐。导出契约可供生成器读取，现有运行时尚未实现流式调用。
+[流式推理模块](model-streaming-inference.md)提供能力和绑定两个目录。激活与禁用事件继承定义时的路由快照。持续推理会话与实时传输仍待实现。
 
 ## Axon5 部署与调用
 
@@ -169,7 +169,7 @@ medol-http-v1 推理请求在原推理 JSON 上增加 model，取 remoteModelNam
 
 ### 流式推理能力（P2-B1）
 
-目前仅完成 MEDOL 领域声明和结构化值导出。现有 HTTP 运行时仍使用 Invoke 或 Submit。流式 Provider 的运行时绑定、协议适配、摘要计算和运行时校验由后续生成器实现。暂勿用现有运行时发布流式配置。
+Axon5 生成器已支持目录能力校验、摘要与绑定快照。内置 HTTP 适配器支持声明重复单次 JSON 调用，原生流式协议需要自定义适配器。
 
 服务修订的 `streamingTransport` 声明协议和上限。模型修订的 `streamingCapabilities` 声明该模型支持的模式和数据格式。两个字段都要提供才能启用流式推理。省略时保留普通调用原有的摘要规则。单凭 Invoke 不能推断支持持续推理。
 
