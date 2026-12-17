@@ -41,6 +41,7 @@ export type MedolKeywordNames =
     | "active"
     | "actor"
     | "actors"
+    | "allow"
     | "as"
     | "assert"
     | "asyncJob"
@@ -138,6 +139,7 @@ export type MedolKeywordNames =
     | "query"
     | "range"
     | "reactsTo"
+    | "read"
     | "readmodel"
     | "reject"
     | "result"
@@ -1198,10 +1200,10 @@ export function isFieldMapping(item: unknown): item is FieldMapping {
     return reflection.isInstance(item, FieldMapping.$type);
 }
 
-export type FieldName = 'active' | 'code' | 'description' | 'domain' | 'eligible' | 'event' | 'export' | 'format' | 'id' | 'identity' | 'import' | 'label' | 'missing' | 'name' | 'order' | 'port' | 'state' | 'sync' | 'type' | 'value' | string;
+export type FieldName = 'active' | 'allow' | 'code' | 'description' | 'domain' | 'eligible' | 'event' | 'export' | 'format' | 'id' | 'identity' | 'import' | 'label' | 'missing' | 'name' | 'order' | 'port' | 'read' | 'state' | 'sync' | 'type' | 'value' | string;
 
 export function isFieldName(item: unknown): item is FieldName {
-    return item === 'identity' || item === 'active' || item === 'code' || item === 'description' || item === 'domain' || item === 'eligible' || item === 'event' || item === 'export' || item === 'format' || item === 'id' || item === 'import' || item === 'label' || item === 'missing' || item === 'name' || item === 'order' || item === 'port' || item === 'state' || item === 'sync' || item === 'type' || item === 'value' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
+    return item === 'identity' || item === 'read' || item === 'allow' || item === 'active' || item === 'code' || item === 'description' || item === 'domain' || item === 'eligible' || item === 'event' || item === 'export' || item === 'format' || item === 'id' || item === 'import' || item === 'label' || item === 'missing' || item === 'name' || item === 'order' || item === 'port' || item === 'state' || item === 'sync' || item === 'type' || item === 'value' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
 }
 
 export interface FieldSource extends langium.AstNode {
@@ -1584,6 +1586,29 @@ export function isQualifiedTypePart(item: unknown): item is QualifiedTypePart {
     return item === 'export' || item === 'import' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
 }
 
+export type QueryAction = 'list' | 'read';
+
+export function isQueryAction(item: unknown): item is QueryAction {
+    return item === 'read' || item === 'list';
+}
+
+export interface QueryGrant extends langium.AstNode {
+    readonly $container: ReadModel;
+    readonly $type: 'QueryGrant';
+    actions: Array<QueryAction>;
+    actor: string;
+}
+
+export const QueryGrant = {
+    $type: 'QueryGrant',
+    actions: 'actions',
+    actor: 'actor'
+} as const;
+
+export function isQueryGrant(item: unknown): item is QueryGrant {
+    return reflection.isInstance(item, QueryGrant.$type);
+}
+
 export interface ReactsTo extends langium.AstNode {
     readonly $container: Integration | Slice;
     readonly $type: 'ReactsTo';
@@ -1605,6 +1630,7 @@ export interface ReadModel extends langium.AstNode {
     accesses: Array<ReadModelAccess>;
     elements: Array<ReadModelElement>;
     eligibility: Array<Eligibility>;
+    grants: Array<QueryGrant>;
     listElement: boolean;
     name: string;
     source?: FieldSource;
@@ -1618,6 +1644,7 @@ export const ReadModel = {
     accesses: 'accesses',
     elements: 'elements',
     eligibility: 'eligibility',
+    grants: 'grants',
     listElement: 'listElement',
     name: 'name',
     source: 'source',
@@ -2317,6 +2344,7 @@ export type MedolAstType = {
     NumberLiteral: NumberLiteral
     PortMarker: PortMarker
     PrimaryExpr: PrimaryExpr
+    QueryGrant: QueryGrant
     ReactsTo: ReactsTo
     ReadModel: ReadModel
     ReadModelAccess: ReadModelAccess
@@ -3364,6 +3392,19 @@ export class MedolAstReflection extends langium.AbstractAstReflection {
             },
             superTypes: [Expression.$type]
         },
+        QueryGrant: {
+            name: QueryGrant.$type,
+            properties: {
+                actions: {
+                    name: QueryGrant.actions,
+                    defaultValue: []
+                },
+                actor: {
+                    name: QueryGrant.actor
+                }
+            },
+            superTypes: []
+        },
         ReactsTo: {
             name: ReactsTo.$type,
             properties: {
@@ -3387,6 +3428,10 @@ export class MedolAstReflection extends langium.AbstractAstReflection {
                 },
                 eligibility: {
                     name: ReadModel.eligibility,
+                    defaultValue: []
+                },
+                grants: {
+                    name: ReadModel.grants,
                     defaultValue: []
                 },
                 listElement: {

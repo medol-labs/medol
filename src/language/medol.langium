@@ -304,8 +304,16 @@ EventElement:
 
 ReadModel:
     sync?='sync'? ('readmodel' | 'projection') todo?='todo'? name=ID listElement?='[]'? ('from' source=FieldSource)? ('where' syncFilters+=SyncFilter (',' syncFilters+=SyncFilter)*)? '{'
-        (elements+=ReadModelElement | accesses+=ReadModelAccess | eligibility+=Eligibility)*
+        (elements+=ReadModelElement | grants+=QueryGrant | accesses+=ReadModelAccess | eligibility+=Eligibility)*
     '}'
+;
+
+QueryGrant:
+    'allow' actor=ID (actions+=QueryAction)+
+;
+
+QueryAction returns string:
+    'read' | 'list'
 ;
 
 ReadModelAccess:
@@ -522,7 +530,7 @@ QualifiedTypePart returns string:
 ;
 
 FieldName returns string:
-    'identity' |
+    'identity' | 'read' | 'allow' |
       ID
     | 'active'
     | 'code'

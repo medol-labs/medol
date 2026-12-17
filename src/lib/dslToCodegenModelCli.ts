@@ -1,4 +1,5 @@
 import { MedolValidationError } from './dslToConfig';
+import { queryAccessMessage } from './queryAccess';
 import { modelToCodegenModel } from './codegenModel';
 import { parseMedolFile } from './medolProject';
 import { analyzeFieldLineage } from './fieldLineage';
@@ -19,6 +20,9 @@ if (!input) {
     const parsed = parseMedolFile(input);
     if (parsed.diagnostics.length) throw new MedolValidationError(parsed.diagnostics);
     let model = modelToCodegenModel(parsed);
+    for (const check of model.queryAccessChecks ?? []) {
+      if (!check.granted) console.error(`[medol] Query access warning: ${queryAccessMessage(check)}`);
+    }
     const reviewCount = analyzeFieldLineage(parsed).diagnostics.filter((item) => item.severity === 'warning').length;
     if (reviewCount) console.error(`[medol] ${reviewCount} field-source review warnings. Inspect Business Analysis > Generation Checks or run npm run medol:check -- ${input}.`);
     const sourceText = readFileSync(input, 'utf8');

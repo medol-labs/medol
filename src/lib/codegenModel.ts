@@ -1,3 +1,4 @@
+import { queryAccess } from './queryAccess';
 import { accessPolicyDiagnostics } from './accessPolicies';
 import {resolveAgentAssistance, type AgentAssistanceContract} from './agentAssistance';
 import { resolveModelIntegration, type ModelIntegrationContract } from './modelIntegration';
@@ -13,6 +14,7 @@ import { reactionDiagnostics } from './reactionSemantics';
 import { analyzeFieldLineage, FieldSourceValidationError } from './fieldLineage';
 
 export interface CodegenModel {
+  queryAccessChecks?: import('./queryAccess').QueryAccessCheck[];
   modelIntegration?: ModelIntegrationContract;
   agentAssistance?: AgentAssistanceContract;
   scheduling?: { context: string; targets: Array<{key: string; context: string; command: string; occurrenceField: string; scheduledAtField?: string}> };
@@ -258,6 +260,7 @@ export interface CodegenElement {
   sync?: boolean;
   syncSource?: string;
   syncFilters?: CodegenSyncFilter[];
+  queryGrants?: import('./model').EmQueryGrant[];
   accessPolicy?: string;
   accessPolicyInherited?: boolean;
   accessBindings?: Record<string, string>;
@@ -431,7 +434,8 @@ export interface CodegenSpecificationReject {
 export const modelToCodegenModel = (model: EmModel): CodegenModel => {
   const aiDiagnostics = aiPortDiagnostics(model);
   if (aiDiagnostics.length) throw new Error(aiDiagnostics.join('\n'));
-  const accessErrors = accessPolicyDiagnostics(model);
+  const queries = queryAccess(model);
+  const accessErrors = [...accessPolicyDiagnostics(model), ...queries.errors];
   if (accessErrors.length) throw new Error(accessErrors.join('\n'));
   const modelIntegration = resolveModelIntegration(model);
   const agentAssistance = resolveAgentAssistance(model);
@@ -551,6 +555,7 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
   }
 
   const exported: CodegenModel = {
+    ...(queries.checks.length ? {queryAccessChecks: queries.checks} : {}),
     rootPackage: 'tech.medo',
     ...(model.domains[0] ? { domain: model.domains[0].name } : {}),
     ...(model.domains.length
@@ -1104,6 +1109,7 @@ const toCodegenElement = (
   ...(type === 'READMODEL' && element.syncSource ? { syncSource: element.syncSource } : {}),
   ...(type === 'READMODEL' && element.syncFilters?.length ? { syncFilters: element.syncFilters } : {}),
   ...(type === 'READMODEL' && element.accessBindings ? { accessBindings: element.accessBindings } : {}),
+  ...(type === 'READMODEL' && element.queryGrants ? { queryGrants: element.queryGrants } : {}),
   ...(type === 'READMODEL' && element.accessRules ? { accessRules: element.accessRules } : {}),
   ...(type === 'READMODEL' && (element.accessPolicy ?? defaultAccessPolicy)
     ? {

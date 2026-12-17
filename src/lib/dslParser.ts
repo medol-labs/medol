@@ -888,8 +888,7 @@ const parseSlice = (node: AstSlice, scopeId: string, edges: EmEdge[]): EmSlice =
     elements: []
   };
 
-  const actorRef = elements.find(isActorRef);
-  if (actorRef) {
+  for (const actorRef of elements.filter(isActorRef)) {
     slice.elements.push({
       id: `${sliceId}/actor/${actorRef.actor}`,
       kind: 'actor',
@@ -1079,6 +1078,9 @@ const parseElement = (
         target: formatFieldSource(filter.target),
         source: formatFieldSource(filter.source)
       }))
+    } : {}),
+    ...(isReadModel(node) && node.grants.length ? {
+      queryGrants: node.grants.map(({actor, actions}) => ({actor, actions: [...actions]}))
     } : {}),
     ...(isReadModel(node) && node.accesses.length === 1 ? {
       ...(node.accesses[0].policy ? { accessPolicy: node.accesses[0].policy } : {}),

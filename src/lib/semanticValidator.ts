@@ -1,4 +1,5 @@
 import { scopedTypes } from './scopedTypes';
+import { queryAccess } from './queryAccess';
 import { accessPolicyDiagnostics } from './accessPolicies';
 import {
   isAssertValidation,
@@ -129,6 +130,7 @@ export const validateSemanticModel = (ast: AstModel, model: EmModel): string[] =
   validateDuplicateNames((ast.domains ?? []).map((domain) => domain.name), 'domain', 'model', diagnostics);
   validateDuplicateNames(astContexts.map((context) => context.name), 'context', 'model', diagnostics);
   validateAccessPolicies(ast, model, diagnostics);
+  diagnostics.push(...queryAccess(model).errors);
   diagnostics.push(...resolveTenantCapability(model).diagnostics);
   diagnostics.push(...aiPortDiagnostics(model));
   try {

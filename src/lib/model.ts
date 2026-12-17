@@ -46,6 +46,11 @@ export interface EmDerivedLookup {
   missingValuePolicy?: string;
 }
 
+export interface EmQueryGrant {
+  actor: string;
+  actions: Array<'read' | 'list'>;
+}
+
 export interface EmElement {
   id: string;
   kind: EmElementKind;
@@ -59,6 +64,7 @@ export interface EmElement {
   syncSource?: string;
   syncFilters?: EmSyncFilter[];
   eligibility?: EmEligibility[];
+  queryGrants?: EmQueryGrant[];
   accessPolicy?: string;
   accessBindings?: Record<string, string>;
   accessRules?: EmAccessScopeRule[];

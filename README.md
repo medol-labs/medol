@@ -677,6 +677,33 @@ context FederationLearning {
 - `emits`: Declares that an automation emits a command.
 - `for each Source.collection as item`: Declares event automation fan-out. The automation emits one command per collection item, and command fields may map from `item.field`.
 
+## Read model query grants
+
+A read model can grant query actions to actors declared on slices in any context.
+
+```medol
+context Directory {
+  slice Entries {
+    actor Manager
+    readmodel Entries[] {
+      entryId: UUID id
+      allow Manager read list
+      allow Operator list
+    }
+  }
+}
+context Requests {
+  slice Pick {
+    actor Operator
+    command Pick { entryId: UUID from Entries.entryId }
+  }
+}
+```
+
+The first `allow` replaces context-wide default query grants for that view. Use one declaration per actor. `list` enables collection queries and `read` enables individual records. Neither action grants command execution or relaxes an `access` policy. Declare both actions for an actor who needs both.
+
+MEDOL checks command field sources and named `ui Entries list` or `ui Entries detail` screens against the declared actors. A collection selector requires `list`, a single-record source requires `read`. Missing explicit grants, unknown actors, duplicate actions and conflicting IAM keys block generation. Legacy views retain their context defaults. A missing cross-context default produces a warning without adding a grant. CodegenModel carries `queryGrants` on the read model and reports the checked dependencies in `queryAccessChecks`.
+
 ## Field Syntax
 
 ```text

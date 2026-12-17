@@ -51,6 +51,7 @@ interface ConfigElement {
   sync?: boolean;
   syncSource?: string;
   syncFilters?: ConfigSyncFilter[];
+  queryGrants?: import('./model').EmQueryGrant[];
   accessPolicy?: string;
   accessBindings?: Record<string, string>;
   accessRules?: import('./model').EmAccessScopeRule[];
@@ -131,6 +132,7 @@ interface ConfigSpecification {
 }
 
 interface ConfigSlice {
+  actors?: Array<{name: string}>;
   title?: string;
   context?: string;
   commands?: ConfigElement[];
@@ -360,6 +362,9 @@ const deriveConcepts = (
 const appendSlice = (lines: string[], slice: ConfigSlice, indent: number): void => {
   const elementIndent = indent + 2;
   lines.push(`${pad(indent)}slice ${toDslId(slice.title, 'Slice')} {`);
+  for (const actor of slice.actors ?? []) {
+    lines.push(`${pad(elementIndent)}actor ${toDslId(actor.name, 'Actor')}`);
+  }
   if ((slice.tags ?? []).length > 0) {
     lines.push(`${pad(elementIndent)}tags {`);
     for (const tag of slice.tags ?? []) {
@@ -570,6 +575,11 @@ const appendElement = (lines: string[], kind: 'command' | 'event' | 'readmodel',
     ? ` where ${element.syncFilters.map((filter) => `${filter.target} = ${filter.source}`).join(', ')}`
     : '';
   lines.push(`${pad}${syncMarker}${kind}${todoMarker} ${toDslId(element.title, kind)}${listMarker}${syncSourceMarker}${syncFilterMarker} {`);
+  if (kind === 'readmodel') {
+    for (const grant of element.queryGrants ?? []) {
+      lines.push(`${pad}  allow ${grant.actor} ${grant.actions.join(' ')}`);
+    }
+  }
   if (kind === 'readmodel' && element.dictionaryProvider) {
     appendDictionaryProvider(lines, element.dictionaryProvider, indent + 2);
   }

@@ -54,6 +54,7 @@ interface ConfigElement {
   aggregate?: string;
   listElement?: boolean;
   todo?: boolean;
+  queryGrants?: import('./model').EmQueryGrant[];
   accessPolicy?: string;
   accessBindings?: Record<string, string>;
   accessRules?: import('./model').EmAccessScopeRule[];
@@ -258,6 +259,7 @@ const toConfigElement = (element: CodegenElement): ConfigElement => ({
   ...(element.type === 'READMODEL' && element.listElement ? { listElement: true } : {}),
   ...(element.type === 'READMODEL' && element.todo ? { todo: true } : {}),
   ...(element.accessBindings ? { accessBindings: element.accessBindings } : {}),
+  ...(element.queryGrants ? { queryGrants: element.queryGrants } : {}),
   ...(element.accessRules ? { accessRules: element.accessRules } : {}),
   ...(element.type === 'READMODEL' && element.accessPolicy && !element.accessPolicyInherited ? { accessPolicy: element.accessPolicy } : {}),
   ...(element.type === 'READMODEL' && element.eligibility?.length ? { eligibility: element.eligibility } : {}),
