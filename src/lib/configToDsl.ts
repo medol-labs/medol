@@ -59,7 +59,7 @@ interface ConfigElement {
   metadata?: Record<string, string>;
   fields?: ConfigField[];
   resultFields?: ConfigField[];
-  dependencies?: Array<{ type?: string; title?: string; elementType?: string }>;
+  dependencies?: Array<{ type?: string; title?: string; elementType?: string; context?: string; name?: string }>;
   ui?: ConfigUi;
   dictionaryProvider?: ConfigDictionaryProvider;
   exportable?: ConfigExportable;
@@ -359,6 +359,8 @@ const deriveConcepts = (
   return [...concepts].map(([name, conceptSlices]) => ({ name, states: [], slices: conceptSlices }));
 };
 
+const eventReference = (name: string) => name.split('.').map(part => toDslId(part, 'Event')).join('.');
+
 const appendSlice = (lines: string[], slice: ConfigSlice, indent: number): void => {
   const elementIndent = indent + 2;
   lines.push(`${pad(indent)}slice ${toDslId(slice.title, 'Slice')} {`);
@@ -388,14 +390,17 @@ const appendSlice = (lines: string[], slice: ConfigSlice, indent: number): void 
   for (const readmodel of slice.readmodels ?? []) {
     appendElement(lines, 'readmodel', readmodel, elementIndent, readmodel.dependencies
       ?.filter((dependency) => dependency.elementType === 'EVENT' && dependency.title)
-      .map((dependency) => `subscribe ${toDslId(dependency.title, 'Event')}`) ?? []);
+      .map(dependency => {
+        const owner = dependency.context && dependency.context !== slice.context ? dependency.context + '.' : '';
+        return `subscribe ${owner}${toDslId(dependency.name ?? dependency.title, 'Event')}`;
+      }) ?? []);
   }
   for (const processor of slice.processors ?? []) {
     lines.push(`${pad(elementIndent)}automation ${toDslId(processor.title, 'Automation')} {`);
-    const on = processor.metadata?.on;
-    const onKind = processor.metadata?.onKind;
-    if (on) {
-      lines.push(`${pad(elementIndent + 2)}on ${onKind === 'todo' ? 'todo ' : ''}${toDslId(on, onKind === 'todo' ? 'ReadModel' : 'Event')}`);
+    for (const [key, on] of Object.entries(processor.metadata ?? {})) {
+      if (!/^on\d*$/.test(key) || !on) continue;
+      const todo = processor.metadata?.[`${key}Kind`] === 'todo';
+      lines.push(`${pad(elementIndent + 2)}on ${todo ? 'todo ' + toDslId(on, 'ReadModel') : eventReference(on)}`);
     }
     for (const [key, expression] of Object.entries(processor.metadata ?? {})) {
       if (/^condition\d*$/.test(key) && expression) lines.push(`${pad(elementIndent + 2)}condition ${expression}`);
@@ -787,7 +792,7 @@ const formatLookupDetails = (lookup?: ConfigDerivedLookup): string => {
   if (!lookup) return '';
   return [
     lookupKeys(lookup).length ? `lookup key ${formatLookupKey(lookupKeys(lookup))}` : '',
-    lookup.sourceEvent ? `source event ${toDslId(lookup.sourceEvent, 'Event')}` : '',
+    lookup.sourceEvent ? `source event ${eventReference(lookup.sourceEvent)}` : '',
     lookup.sourceField ? `source field ${formatSources([lookup.sourceField])}` : '',
     lookup.targetField ? `target field ${formatSources([lookup.targetField])}` : '',
     lookup.cacheProjection ? `cache projection ${toDslId(lookup.cacheProjection, 'Projection')}` : '',

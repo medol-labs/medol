@@ -1,3 +1,4 @@
+import { eventIndex, unresolvedEvents } from './eventReferences';
 import { scopedTypes } from './scopedTypes';
 import { queryAccess } from './queryAccess';
 import { accessPolicyDiagnostics } from './accessPolicies';
@@ -105,6 +106,7 @@ const textualTypes = new Set([
 ]);
 
 interface ContextSymbols {
+  events: ReturnType<typeof eventIndex>;
   context: EmContext;
   valueTypes: Map<string, EmValueType>;
   slices: Map<string, EmSlice[]>;
@@ -145,10 +147,11 @@ export const validateSemanticModel = (ast: AstModel, model: EmModel): string[] =
   }
 
   const typesFor = scopedTypes(model.contexts);
+  const events = eventIndex(model);
   astContexts.forEach((astContext, index) => {
     const context = model.contexts[index];
     if (!context) return;
-    validateContext(astContext, buildContextSymbols(context, typesFor(context)), diagnostics);
+    validateContext(astContext, buildContextSymbols(context, typesFor(context), events), diagnostics);
   });
 
   validateUnresolvedEdges(model, diagnostics);
@@ -277,7 +280,7 @@ const validateReadModelAccess = (readmodel: AstReadModel, diagnostics: string[])
   }
 };
 
-const buildContextSymbols = (context: EmContext, valueTypes: Map<string, EmValueType>): ContextSymbols => {
+const buildContextSymbols = (context: EmContext, valueTypes: Map<string, EmValueType>, events: ReturnType<typeof eventIndex>): ContextSymbols => {
   const slices = new Map<string, EmSlice[]>();
   const elements = new Map<string, EmElement[]>();
   const fieldsByElement = new Map<string, EmField[]>();
@@ -311,6 +314,7 @@ const buildContextSymbols = (context: EmContext, valueTypes: Map<string, EmValue
 
   return {
     context,
+    events,
     valueTypes,
     slices,
     elements,
@@ -639,7 +643,8 @@ const validateAstSlice = (
   for (const automation of (astSlice.elements ?? []).filter(isAutomation)) {
     for (const trigger of automation.elements.filter(isAutomationTrigger)) {
       const name = trigger.todo?.$refText ?? trigger.event?.$refText;
-      const source = name && symbols.elements.get(name)?.find(item => item.kind === (trigger.todo ? 'readmodel' : 'event'));
+      const source = name && (trigger.todo ? symbols.elements.get(name)?.find(item => item.kind === 'readmodel')
+        : symbols.events.resolve(symbols.context.id, name)?.element);
       if (!source) continue;
       const check = (expr: Expression): void => {
         if (isBinaryExpr(expr)) {
@@ -977,7 +982,9 @@ const validateExampleAssignments = (
   diagnostics: string[]
 ): void => {
   if (!elementName) return;
-  const candidates = (symbols.elements.get(elementName) ?? []).filter((element) => element.kind === expectedKind);
+  const candidates = expectedKind === 'event'
+    ? symbols.events.candidates(symbols.context.id, elementName).map(r => r.element)
+    : (symbols.elements.get(elementName) ?? []).filter((element) => element.kind === expectedKind);
   if (candidates.length === 0) {
     diagnostics.push(`${scope}: references unknown ${expectedKind} ${elementName}.`);
     return;
@@ -1028,10 +1035,12 @@ const resolveFieldSource = (source: FieldSource, symbols: ContextSymbols): Resol
 
 const resolveFieldPath = (parts: string[], symbols: ContextSymbols): ResolvedOperand | undefined => {
   if (parts.length < 2) return undefined;
-  const [owner, fieldName] = parts;
-  const fields =
+  const qualified = parts.length >= 3 && symbols.events.resolve(symbols.context.id, parts.slice(0, 2).join('.'));
+  const owner = qualified ? parts.slice(0, 2).join('.') : parts[0];
+  const fieldName = parts[qualified ? 2 : 1];
+  const fields = (qualified ? qualified.element.fields : undefined) ??
     symbols.fieldsByElement.get(owner) ??
-    symbols.fieldsByConcept.get(owner);
+    symbols.fieldsByConcept.get(owner) ?? symbols.events.resolve(symbols.context.id, owner)?.element.fields;
   const field = fields?.find((candidate) => candidate.name === fieldName);
   return field ? { type: field.type, cardinality: field.cardinality, label: `${owner}.${fieldName}` } : undefined;
 };
@@ -1083,7 +1092,9 @@ const literalMatchesType = (value: string | number | boolean | null, baseType: s
 };
 
 const validateUnresolvedEdges = (model: EmModel, diagnostics: string[]): void => {
+  diagnostics.push(...unresolvedEvents(model));
   for (const edge of model.edges) {
+    if (edge.source.startsWith('ref/event/') || edge.target.startsWith('ref/event/')) continue;
     if (edge.source.startsWith('ref/')) diagnostics.push(`Unresolved ${edge.label ?? 'source'} reference ${edge.source.slice(4).replace('/', ' ')}.`);
     if (edge.target.startsWith('ref/')) diagnostics.push(`Unresolved ${edge.label ?? 'target'} reference ${edge.target.slice(4).replace('/', ' ')}.`);
   }

@@ -5,6 +5,7 @@ import type { EmContext, EmElement, EmField, EmModel, EmSlice, EmValueType, Medo
 export interface LineageField {
   id: string;
   elementId: string;
+  eventSources?: Array<{path: string; eventId: string; context: string; name: string; members: string[]}>;
   elementName: string;
   kind: EmElement['kind'];
   section: 'field' | 'result';
@@ -71,6 +72,8 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
     ...context.looseElements.map((element) => ({ context, element }))
   ]);
   const byId = new Map(records.map((record) => [record.element.id, record]));
+  const fieldOwners = new Map(records.flatMap(record => record.element.fields.map(field =>
+    [fieldId(record.element, field), record] as const)));
   const sourceRecords = records.filter(({ element }) => ['command', 'event', 'readmodel'].includes(element.kind)
     || (element.kind === 'screen' && element.fields.length > 0));
   const domains = new Map(model.domains.flatMap((domain) => domain.contexts.map((context) => [context.id, domain.name] as const)));
@@ -156,11 +159,42 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
         if (!field.mapping.sources.length && !field.mapping.calculation) {
           addDiagnostic(node, 'source-missing', 'warning', 'Derivation has no structured source; a prose rule is not an executable dependency.');
         }
+        const lookupEvent = field.mapping.lookup?.sourceEvent;
+        if (lookupEvent) {
+          const matches = resolveElements(lookupEvent, context).filter(s => s.element.kind === 'event');
+          if (matches.length > 1 || (!matches.length && lookupEvent.includes('.'))) {
+            addDiagnostic(node, matches.length ? 'source-ambiguous' : 'source-unresolved', 'error',
+              `Lookup event ${lookupEvent} must resolve to exactly one event.`);
+          }
+        }
         for (const path of field.mapping.sources) {
-          if (path.endsWith('.metadata.timestamp') && field.type === 'DateTime' &&
-              subscriptions.some(s => s.element.name + '.metadata.timestamp' === path && s.element.kind === 'event')) {
-            node.reason = 'Projected from subscribed event timestamps: ' + field.mapping.sources.join(', ');
-            continue;
+          const bindEvent = (source: RecordEntry) => {
+            const name = source.element.name;
+            const prefix = [`${domains.get(source.context.id)}.${source.context.name}.${name}`, `${source.context.name}.${name}`, name]
+              .find(key => path.startsWith(key + '.'));
+            if (!prefix) return;
+            const members = path.slice(prefix.length + 1).split('.');
+            if (lookupEvent?.includes('.') && lookupEvent !== `${source.context.name}.${name}`) {
+              addDiagnostic(node, 'source-conflict', 'error', `Source ${path} conflicts with lookup event ${lookupEvent}.`);
+            }
+            (node.eventSources ??= []).push({path, eventId: source.element.id, context: source.context.name, name, members});
+            if (element.kind === 'readmodel' && field.mapping?.kind === 'from' && prefix !== name &&
+                !incoming(element.id, ['updates', 'reactsTo']).some(s => s.element.id === source.element.id)) {
+              addDiagnostic(node, 'source-unsubscribed', 'error', `Source ${path} requires a subscription to ${prefix}.`);
+            }
+          };
+          if (path.endsWith('.metadata.timestamp') && field.type === 'DateTime') {
+            const sources = resolveElements(path.slice(0, -'.metadata.timestamp'.length), context)
+              .filter(s => s.element.kind === 'event');
+            if (sources.length === 1 && subscriptions.some(s => s.element.id === sources[0].element.id)) {
+              bindEvent(sources[0]);
+              node.reason = 'Projected from subscribed event timestamps: ' + field.mapping.sources.join(', ');
+              continue;
+            }
+            if (sources.length > 1) {
+              addDiagnostic(node, 'source-ambiguous', 'error', `Source ${path} is ambiguous; qualify its context.`);
+              continue;
+            }
           }
           // A fan-out alias refers to members of the explicitly declared source list.
           // Its lexical binding takes precedence over a board element with the same name.
@@ -183,6 +217,8 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
           } else if (candidates.some((item) => !item.ids.length)) {
             addDiagnostic(node, 'source-unresolved', 'error', `Source ${path} does not resolve to a declared field.`);
           } else {
+            const owner = fieldOwners.get(resolved.ids[0]);
+            if (!bindings.length && !resolved.state && owner?.element.kind === 'event') bindEvent(owner);
             link(resolved.ids, resolved.state ? 'inferred' : 'declared', path);
             if (resolved.state && !field.mapping.calculation) addDiagnostic(node, 'state-history', 'warning', `Source ${path} references state history; current-state availability and merge behavior require review.`);
           }

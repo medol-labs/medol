@@ -1,3 +1,4 @@
+import { eventIndex } from './eventReferences';
 import { createDefaultCoreModule, createDefaultSharedCoreModule, EmptyFileSystem, inject, type AstNode, type RootCstNode } from 'langium';
 import { MedolGeneratedModule, MedolGeneratedSharedModule } from '../language/generated/module';
 import {
@@ -1474,20 +1475,34 @@ const validateReferences = (model: EmModel): void => {
     byKindAndName.set(globalKey, [...(byKindAndName.get(globalKey) ?? []), element.id]);
   }
 
-  for (const edgeItem of model.edges) {
-    if (edgeItem.source.startsWith('ref/')) {
-      const [, kind, name] = edgeItem.source.split('/');
-      const contextId = contextIdFromElementId(edgeItem.target);
-      const local = byContextKindAndName.get(`${contextId}/${kind}/${name}`);
-      const resolved = local?.length ? local : byKindAndName.get(`${kind}/${name}`);
-      if (resolved?.length === 1) edgeItem.source = resolved[0];
-    }
-    if (edgeItem.target.startsWith('ref/')) {
-      const [, kind, name] = edgeItem.target.split('/');
-      const contextId = contextIdFromElementId(edgeItem.source);
-      const local = byContextKindAndName.get(`${contextId}/${kind}/${name}`);
-      const resolved = local?.length ? local : byKindAndName.get(`${kind}/${name}`);
-      if (resolved?.length === 1) edgeItem.target = resolved[0];
+  const events = eventIndex(model);
+  const resolve = (reference: string, owner: string) => {
+    if (!reference.startsWith('ref/')) return reference;
+    const [, kind, name] = reference.split('/');
+    const contextId = contextIdFromElementId(owner);
+    if (kind === 'event') return events.resolve(contextId, name)?.element.id ?? reference;
+    const local = byContextKindAndName.get(`${contextId}/${kind}/${name}`);
+    const matches = local?.length ? local : byKindAndName.get(`${kind}/${name}`);
+    return matches?.length === 1 ? matches[0] : reference;
+  };
+  for (const item of model.edges) {
+    item.source = resolve(item.source, item.target);
+    item.target = resolve(item.target, item.source);
+  }
+
+  // The same event may be spelled differently in reactsTo and on/subscribe.
+  // Prefer bound targets over the parser's single-command fallback.
+  const explicit = model.edges.filter(e => e.label === 'updates' || e.label === 'triggers');
+  for (const context of model.contexts) for (const slice of allContextSlices(context)) {
+    for (const reaction of slice.reactions ?? []) {
+      const event = events.resolve(context.id, reaction.event)?.element;
+      if (!event) continue;
+      const targets = explicit.filter(e => e.source === event.id && slice.elements.some(t => t.id === e.target));
+      const ids = [...new Set(targets.map(e => e.target))];
+      if (!ids.length || (ids.length === reaction.targetIds.length && ids.every(id => reaction.targetIds.includes(id)))) continue;
+      model.edges = model.edges.filter(e => e.label !== 'reactsTo' || e.source !== event.id || !reaction.targetIds.includes(e.target));
+      reaction.targetIds = ids;
+      for (const id of reaction.targetIds) model.edges.push(edge(event.id, id, 'reactsTo'));
     }
   }
 };

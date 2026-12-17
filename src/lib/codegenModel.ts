@@ -1,3 +1,4 @@
+import { eventIndex, unresolvedEvents } from './eventReferences';
 import { queryAccess } from './queryAccess';
 import { accessPolicyDiagnostics } from './accessPolicies';
 import {resolveAgentAssistance, type AgentAssistanceContract} from './agentAssistance';
@@ -328,6 +329,7 @@ export interface CodegenField {
 }
 
 export interface CodegenFieldSource {
+  eventRefs?: Array<{path: string; id: string; context: string; name: string; members: string[]}>;
   calculation?: import('./model').EventCalculation;
   kind: 'direct' | 'derived';
   from: string[];
@@ -391,6 +393,8 @@ export type CodegenUiType =
   | 'background';
 
 export interface CodegenDependency {
+  context?: string;
+  name?: string;
   id: string;
   direction: 'INBOUND' | 'OUTBOUND';
   title: string;
@@ -432,6 +436,8 @@ export interface CodegenSpecificationReject {
 }
 
 export const modelToCodegenModel = (model: EmModel): CodegenModel => {
+  const eventErrors = unresolvedEvents(model);
+  if (eventErrors.length) throw new Error(eventErrors.join('\n'));
   const aiDiagnostics = aiPortDiagnostics(model);
   if (aiDiagnostics.length) throw new Error(aiDiagnostics.join('\n'));
   const queries = queryAccess(model);
@@ -496,14 +502,25 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
     }
   }
 
+  const events = eventIndex(model);
   const elementsByReference = new Map<string, EmElement>();
-  for (const element of elementsById.values()) {
-    if (element.kind === 'command' || element.kind === 'event') {
-      elementsByReference.set(`${element.kind}:${element.name}`, element);
+  for (const context of model.contexts) for (const slice of allContextSlices(context)) {
+    for (const element of slice.elements.filter(e => e.kind === 'gwt')) {
+      const metadata = element.metadata ?? {};
+      for (const [key, name] of Object.entries(metadata)) {
+        if (key !== 'then' && !/^given\d+$/.test(key)) continue;
+        const event = events.resolve(context.id, name)?.element;
+        if (event) elementsByReference.set(`${element.id}:event:${name}`, event);
+      }
     }
   }
+  for (const edge of model.edges) {
+    if (edge.label !== 'when') continue;
+    const command = elementsById.get(edge.source);
+    if (command) elementsByReference.set(`${edge.target}:command:${command.name}`, command);
+  }
 
-  const dependenciesByElementId = buildDependencies(model, elementsById);
+  const dependenciesByElementId = buildDependencies(model, elementsById, elementsByReference);
   const capabilityProvidersByReadModel = capabilityProvidersByReadModelReference(model);
   const slices: CodegenSlice[] = [];
 
@@ -714,9 +731,33 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
         }
       : {})
   };
+  bindEventReferences(exported, lineage);
   bindTypeReferences(exported);
   return exported;
 };
+
+function bindEventReferences(model: CodegenModel, lineage: ReturnType<typeof analyzeFieldLineage>): void {
+  const definitions = new Map(model.slices.flatMap(s => s.events.map(event => [event.id, event] as const)));
+  const fields = new Map<string, CodegenField>();
+  for (const slice of model.slices) {
+    for (const element of [...slice.commands, ...slice.events, ...slice.readmodels, ...slice.processors, ...slice.screens]) {
+      for (const dependency of element.dependencies) {
+        const event = definitions.get(dependency.id);
+        if (event) {
+          dependency.context = event.modelContext;
+          dependency.name = event.name;
+        }
+      }
+      for (const field of element.fields) fields.set(`${element.id}/field/${field.name}`, field);
+      for (const field of element.resultFields ?? []) fields.set(`${element.id}/result/${field.name}`, field);
+    }
+  }
+  for (const field of lineage.fields) {
+    if (!field.eventSources?.length) continue;
+    const source = fields.get(`${stableId(field.kind, field.elementId)}/${field.section}/${field.name}`)?.source;
+    if (source) source.eventRefs = field.eventSources.map(({eventId, ...ref}) => ({...ref, id: stableId('event', eventId)}));
+  }
+}
 
 function bindTypeReferences(model: CodegenModel): void {
   const refs = new Map<string, CodegenTypeRef>();
@@ -1189,13 +1230,13 @@ const toCodegenSpecification = (
     .filter(([key]) => /^given\d+$/.test(key))
     .sort(([left], [right]) => Number(left.slice(5)) - Number(right.slice(5)))
     .map(([key, eventName]) => ({
-      event: elementsByReference.get(`event:${eventName}`),
+      event: elementsByReference.get(`${element.id}:event:${eventName}`),
       examples: givenSpecExamples(metadata, Number(key.slice(5)))
     }))
     .filter((item): item is { event: EmElement; examples: Record<string, string> } => Boolean(item.event))
     .map(({ event, examples: givenExamples }) => toCodegenSpecificationElement(event, 'EVENT', givenExamples));
-  const when = metadata.when ? elementsByReference.get(`command:${metadata.when}`) : undefined;
-  const then = metadata.then ? elementsByReference.get(`event:${metadata.then}`) : undefined;
+  const when = metadata.when ? elementsByReference.get(`${element.id}:command:${metadata.when}`) : undefined;
+  const then = metadata.then ? elementsByReference.get(`${element.id}:event:${metadata.then}`) : undefined;
   const thenReject = metadata.thenReject;
   const thenError = metadata.thenError;
   const examples = specExamples(metadata);
@@ -1326,12 +1367,8 @@ const toCodegenDictionaryProvider = (provider: EmDictionaryProvider): CodegenDic
   ...(provider.order ? { order: provider.order } : {})
 });
 
-const buildDependencies = (model: EmModel, elementsById: Map<string, EmElement>): Map<string, CodegenDependency[]> => {
+const buildDependencies = (model: EmModel, elementsById: Map<string, EmElement>, elementsByReference: Map<string, EmElement>): Map<string, CodegenDependency[]> => {
   const dependenciesByElementId = new Map<string, CodegenDependency[]>();
-  const elements = [...elementsById.values()];
-  const findElementByKindAndName = (kind: EmElement['kind'], name: string): EmElement | undefined =>
-    elements.find((element) => element.kind === kind && element.name === name);
-
   for (const edge of model.edges) {
     const source = elementsById.get(edge.source);
     const target = elementsById.get(edge.target);
@@ -1356,8 +1393,8 @@ const buildDependencies = (model: EmModel, elementsById: Map<string, EmElement>)
     if (element.kind !== 'gwt') continue;
     const metadata = element.metadata ?? {};
     if (!metadata.when || !metadata.then) continue;
-    const command = findElementByKindAndName('command', metadata.when);
-    const event = findElementByKindAndName('event', metadata.then);
+    const command = elementsByReference.get(`${element.id}:command:${metadata.when}`);
+    const event = elementsByReference.get(`${element.id}:event:${metadata.then}`);
     if (!command || !event) continue;
     pushDependency(dependenciesByElementId, command.id, {
       id: stableId(event.kind, event.id),

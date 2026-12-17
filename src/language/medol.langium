@@ -243,7 +243,7 @@ UiType returns string:
 ;
 
 ReactsTo:
-    'reactsTo' event=[Event:ID]
+    'reactsTo' event=[Event:EventName]
 ;
 
 Command:
@@ -289,6 +289,10 @@ ClientEffectType returns string:
 
 ClientEffectOption:
     name=ID value=(ID | STRING)
+;
+
+EventName returns string:
+    ID ('.' ID)?
 ;
 
 Event:
@@ -351,7 +355,7 @@ Eligibility:
 ;
 
 Subscription:
-    'subscribe' event=[Event:ID]
+    'subscribe' event=[Event:EventName]
 ;
 
 DictionaryProvider:
@@ -423,7 +427,7 @@ AutomationCapabilityUse:
 ;
 
 AutomationTrigger:
-    'on' (('todo' todo=[ReadModel:ID]) | event=[Event:ID])
+    'on' (('todo' todo=[ReadModel:ID]) | event=[Event:EventName])
 ;
 
 Condition:
@@ -488,7 +492,7 @@ ValidationOperand:
 ;
 
 Given:
-    'given' event=[Event:ID]
+    'given' event=[Event:EventName]
     condition=ExampleBlock?
 ;
 
@@ -498,7 +502,7 @@ When:
 ;
 
 Then:
-    'then' (event=[Event:ID] | 'reject' rejection=STRING | 'error' error=STRING)
+    'then' (event=[Event:EventName] | 'reject' rejection=STRING | 'error' error=STRING)
 ;
 
 Example:
@@ -590,7 +594,7 @@ FieldDetails:
     '{'
         ('from' sources+=FieldSource (',' sources+=FieldSource)*)?
         ('lookup' 'key' lookupKey=LookupKey)?
-        ('source' 'event' sourceEvent=ID)?
+        ('source' 'event' sourceEvent=EventName)?
         ('source' 'field' sourceField=FieldSource)?
         ('target' 'field' targetField=FieldSource)?
         ('cache' ('projection' cacheProjection=ID | 'strategy' cacheStrategy=ID))?
@@ -707,7 +711,7 @@ CommandStep:
 ;
 
 EventStep:
-    event=[Event:ID]
+    event=[Event:EventName]
 ;
 
 Risk:

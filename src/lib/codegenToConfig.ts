@@ -64,6 +64,8 @@ interface ConfigElement {
   aggregateDependencies?: string[];
   resultFields?: ConfigField[];
   dependencies: Array<{
+    name?: string;
+    context?: string;
     id: string;
     type: 'INBOUND' | 'OUTBOUND';
     title: string;
@@ -281,6 +283,7 @@ const toConfigElement = (element: CodegenElement): ConfigElement => ({
 
 const toConfigDependency = (dependency: CodegenDependency): ConfigElement['dependencies'][number] => ({
   id: dependency.id,
+  ...(dependency.context ? {context: dependency.context, name: dependency.name} : {}),
   type: dependency.direction,
   title: dependency.title,
   elementType: dependency.elementType

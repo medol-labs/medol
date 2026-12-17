@@ -889,6 +889,12 @@ export function isEventElement(item: unknown): item is EventElement {
     return reflection.isInstance(item, EventElement.$type);
 }
 
+export type EventName = string;
+
+export function isEventName(item: unknown): item is EventName {
+    return typeof item === 'string';
+}
+
 export interface EventStep extends langium.AstNode {
     readonly $container: Steps;
     readonly $type: 'EventStep';
@@ -1166,7 +1172,7 @@ export interface FieldDetails extends langium.AstNode {
     lookupKey?: LookupKey;
     missingValuePolicy?: string;
     rule?: string;
-    sourceEvent?: string;
+    sourceEvent?: EventName;
     sourceField?: FieldSource;
     sources: Array<FieldSource>;
     targetField?: FieldSource;

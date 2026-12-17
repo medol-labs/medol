@@ -677,6 +677,23 @@ context FederationLearning {
 - `emits`: Declares that an automation emits a command.
 - `for each Source.collection as item`: Declares event automation fan-out. The automation emits one command per collection item, and command fields may map from `item.field`.
 
+## Cross-context event references
+
+Use `Context.Event` in `subscribe`, `reactsTo`, and automation `on` declarations to select a publisher. A short event name resolves locally first, then to a unique declaration across contexts. If several publishers match, qualify the name. An explicit context must declare the event.
+
+```medol
+readmodel Summary[] {
+  itemId: UUID id from North.Started.itemId, South.Started.itemId
+  northLabel: String? from North.Started.payload.label
+  southLabel: String? from South.Started.payload.label
+  received: DateTime from North.Started.metadata.timestamp
+  subscribe North.Started
+  subscribe South.Started
+}
+```
+
+Each event updates only its own mapped fields. CodegenModel records the event ID, context, name, original path and member path in `field.source.eventRefs` so generators can distinguish publishers even when their event and slice names match.
+
 ## Read model query grants
 
 A read model can grant query actions to actors declared on slices in any context.
