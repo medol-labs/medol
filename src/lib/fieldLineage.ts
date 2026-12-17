@@ -1,5 +1,6 @@
+import { scopedTypes } from './scopedTypes';
 import { builtinFieldSource } from './builtinFieldSources';
-import type { EmContext, EmElement, EmField, EmModel, EmSlice, MedolSourceRange } from './model';
+import type { EmContext, EmElement, EmField, EmModel, EmSlice, EmValueType, MedolSourceRange } from './model';
 
 export interface LineageField {
   id: string;
@@ -61,6 +62,9 @@ export class FieldSourceValidationError extends Error {
 // This graph describes declared dependencies, not runtime availability or business approval.
 export function analyzeFieldLineage(model: EmModel): FieldLineage {
   const result: FieldLineage = { fields: [], links: [], diagnostics: [] };
+  const typesFor = scopedTypes(model.contexts);
+  const scopes = new Map(model.contexts.map(context => [context.id, typesFor(context)]));
+  const typeId = (context: EmContext, type: string) => scopes.get(context.id)?.get(type)?.id ?? type;
   const records: RecordEntry[] = model.contexts.flatMap((context) => [
     ...[...context.slices, ...context.aggregates.flatMap((owner) => owner.slices)]
       .flatMap((slice) => slice.elements.map((element) => ({ context, slice, element }))),
@@ -99,7 +103,7 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
         if (!field) return [];
         const root = field;
         for (const member of parts.slice(split + 1)) {
-          const valueType = candidate.context.valueTypes.find((item) => item.name === field!.type);
+          const valueType: EmValueType | undefined = scopes.get(candidate.context.id)?.get(field.type);
           field = valueType?.fields.find((item) => item.name === member);
           if (!field) return [];
         }
@@ -223,7 +227,7 @@ export function analyzeFieldLineage(model: EmModel): FieldLineage {
         for (const automation of automations) upstream.push(...incoming(automation.element.id, ['triggers', 'reactsTo']));
         if (element.syncSource) upstream.push(...resolveElements(element.syncSource, context));
         const ids = [...new Set(upstream.flatMap((candidate) => candidate.element.fields
-          .filter((source) => source.name === field.name && source.type === field.type
+          .filter((source) => source.name === field.name && typeId(candidate.context, source.type) === typeId(context, field.type)
             && (source.cardinality ?? 'Single') === (field.cardinality ?? 'Single'))
           .map((source) => fieldId(candidate.element, source))))];
         if (ids.length) {

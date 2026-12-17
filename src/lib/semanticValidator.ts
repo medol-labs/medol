@@ -1,3 +1,4 @@
+import { scopedTypes } from './scopedTypes';
 import { accessPolicyDiagnostics } from './accessPolicies';
 import {
   isAssertValidation,
@@ -141,10 +142,11 @@ export const validateSemanticModel = (ast: AstModel, model: EmModel): string[] =
     diagnostics.push(`AgentAssistance: ${error instanceof Error ? error.message : String(error)}`);
   }
 
+  const typesFor = scopedTypes(model.contexts);
   astContexts.forEach((astContext, index) => {
     const context = model.contexts[index];
     if (!context) return;
-    validateContext(astContext, buildContextSymbols(context), diagnostics);
+    validateContext(astContext, buildContextSymbols(context, typesFor(context)), diagnostics);
   });
 
   validateUnresolvedEdges(model, diagnostics);
@@ -273,7 +275,7 @@ const validateReadModelAccess = (readmodel: AstReadModel, diagnostics: string[])
   }
 };
 
-const buildContextSymbols = (context: EmContext): ContextSymbols => {
+const buildContextSymbols = (context: EmContext, valueTypes: Map<string, EmValueType>): ContextSymbols => {
   const slices = new Map<string, EmSlice[]>();
   const elements = new Map<string, EmElement[]>();
   const fieldsByElement = new Map<string, EmField[]>();
@@ -295,7 +297,6 @@ const buildContextSymbols = (context: EmContext): ContextSymbols => {
     fieldsByConcept.set(concept.name, mergeFields(memberSlices.flatMap((slice) => slice.elements)));
   }
 
-  const valueTypes = new Map(context.valueTypes.map((valueType) => [valueType.name, valueType]));
   for (const concept of context.concepts) {
     if (concept.states.length > 0) {
       valueTypes.set(`${concept.name}.State`, lifecycleStateType(
@@ -404,7 +405,7 @@ const validateValueTypes = (symbols: ContextSymbols, diagnostics: string[]): voi
 
 const validateStructuredValueCycles = (symbols: ContextSymbols, diagnostics: string[]): void => {
   const objects = new Map(
-    symbols.context.valueTypes
+    [...symbols.valueTypes.values()]
       .filter((valueType) => valueType.kind === 'object')
       .map((valueType) => [valueType.name, valueType])
   );
@@ -427,7 +428,7 @@ const validateStructuredValueCycles = (symbols: ContextSymbols, diagnostics: str
     visited.add(name);
   };
 
-  for (const name of objects.keys()) visit(name, []);
+  for (const type of symbols.context.valueTypes) visit(type.name, []);
 };
 
 const resolveBaseType = (
@@ -441,7 +442,7 @@ const resolveBaseType = (
   const valueType = valueTypes.get(typeName);
   if (!valueType) return undefined;
   if (valueType.kind === 'enum') return 'String';
-  if (valueType.kind === 'object') return valueType.name;
+  if (valueType.kind === 'object') return valueType.id;
   if (path.includes(typeName)) {
     diagnostics.push(`${scope}: cyclic type definition ${[...path, typeName].join(' -> ')}.`);
     return undefined;

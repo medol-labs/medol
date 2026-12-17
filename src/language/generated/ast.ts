@@ -2175,7 +2175,7 @@ export function isValidationOperand(item: unknown): item is ValidationOperand {
 export interface ValueType extends langium.AstNode {
     readonly $container: Context;
     readonly $type: 'ValueType';
-    baseType: string;
+    baseType: QualifiedType;
     constraints: Array<ValueTypeConstraint>;
     name: string;
 }

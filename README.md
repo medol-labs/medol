@@ -738,6 +738,22 @@ command GenerateParticipantExecutionPlan {
 
 Fields without `?` are required. `type` defines constrained scalar values, `enum` defines a closed business vocabulary, and `value` defines a structured value object without identity. Reusable value types carry intrinsic field validity; specifications carry business invariants that depend on domain meaning, state, or other instances.
 
+A short type name resolves in its declaring context. Use `Context.Type` to reference a scalar, enum or structured value in another context. Nested fields and inherited constraints resolve in the context that declares each type. For example, `snapshot.mode` below uses `Acquisition.Mode` even if `Evidence` defines its own `Mode`.
+
+```medol
+context Acquisition {
+  enum Mode { Manual Automatic }
+  type FrameCount = Int
+  value Snapshot { mode: Mode count: FrameCount }
+}
+context Evidence {
+  type SavedCount = Acquisition.FrameCount
+  value Capture { snapshot: Acquisition.Snapshot mode: Acquisition.Mode }
+}
+```
+
+CodegenModel preserves the field type spelling and adds `typeRef` with `context`, `name`, `id` and `kind` (`VALUE_TYPE`, `ENUM` or `CONCEPT_STATE`). A state reference identifies the owning concept. A scalar derived from another scalar carries `baseTypeRef`. Built-in primitives have no reference. Include the referenced definitions in the generation target.
+
 Use `enum` or scalar `oneOf` when the allowed values are a stable, closed part of the domain model. Use `dictionary "CODE"` when the values are operational data that users maintain at runtime. A dictionary-backed field stores the selected dictionary item's `valueCode`; UI generators can resolve labels by querying a standard `DictionaryValueCatalog` filtered by `dictionaryCode`.
 
 A concept that declares lifecycle states also exposes a generated enum type named `Owner.State`. For example, `currentStatus: TrainingJob.State` stores one of the states declared by `TrainingJob`. The codegen model keeps the qualified field type while the owning concept supplies the enum values through its `states` declaration.

@@ -105,7 +105,7 @@ ContextElement:
 ;
 
 ValueType:
-    'type' name=ID '=' baseType=ID ('{'
+    'type' name=ID '=' baseType=QualifiedType ('{'
         constraints+=ValueTypeConstraint*
     '}')?
 ;

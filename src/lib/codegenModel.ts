@@ -137,7 +137,15 @@ export type CodegenValueTypeConstraint =
   | { kind: 'matches'; pattern: string }
   | { kind: 'oneOf'; values: Array<string | number | boolean | null> };
 
+export interface CodegenTypeRef {
+  kind: 'VALUE_TYPE' | 'ENUM' | 'CONCEPT_STATE';
+  context: string;
+  name: string;
+  id: string;
+}
+
 export interface CodegenValueType {
+  baseTypeRef?: CodegenTypeRef;
   id: string;
   name: string;
   title: string;
@@ -297,6 +305,7 @@ export interface CodegenEligibilityCondition {
 }
 
 export interface CodegenField {
+  typeRef?: CodegenTypeRef;
   numbering?: { capability: string; rule: string };
   name: string;
   type: string;
@@ -541,7 +550,7 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
     }
   }
 
-  return {
+  const exported: CodegenModel = {
     rootPackage: 'tech.medo',
     ...(model.domains[0] ? { domain: model.domains[0].name } : {}),
     ...(model.domains.length
@@ -700,7 +709,40 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
         }
       : {})
   };
+  bindTypeReferences(exported);
+  return exported;
 };
+
+function bindTypeReferences(model: CodegenModel): void {
+  const refs = new Map<string, CodegenTypeRef>();
+  for (const {context, name, id, kind} of model.valueTypes) {
+    refs.set(`${context}.${name}`, {context, name, id, kind: kind === 'enum' ? 'ENUM' : 'VALUE_TYPE'});
+  }
+  const states = new Map<string, CodegenTypeRef>();
+  for (const {context, name, id, states: values} of model.concepts) {
+    if (values.length) states.set(`${context}.${name}.State`, {context, name, id, kind: 'CONCEPT_STATE'});
+  }
+  const resolve = (context: string, type: string) => states.get(`${context}.${type}`)
+    ?? refs.get(type.includes('.') ? type : `${context}.${type}`);
+  const bind = (context: string, fields: CodegenField[]) => {
+    for (const field of fields) {
+      const ref = resolve(context, field.type);
+      if (ref) field.typeRef = ref;
+    }
+  };
+  for (const type of model.valueTypes) {
+    const parent = type.kind === 'scalar' && resolve(type.context, type.baseType);
+    if (parent) type.baseTypeRef = parent;
+    bind(type.context, type.fields);
+  }
+  for (const aggregate of model.aggregates) bind(aggregate.context, aggregate.fields);
+  for (const slice of model.slices) {
+    for (const element of [...slice.commands, ...slice.events, ...slice.readmodels, ...slice.screens, ...slice.processors]) {
+      bind(element.modelContext, element.fields);
+      bind(element.modelContext, element.resultFields ?? []);
+    }
+  }
+}
 
 const capabilityProvidersByReadModelReference = (model: EmModel): Map<string, CodegenCapabilityProvider[]> => {
   const providers = new Map<string, CodegenCapabilityProvider[]>();

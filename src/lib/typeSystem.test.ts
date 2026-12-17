@@ -933,6 +933,11 @@ test('uses concept lifecycle states as qualified enum field types', () => {
   assert.deepEqual(model.diagnostics, []);
   const codegen = modelToCodegenModel(model);
   assert.deepEqual(codegen.concepts[0].states, ['Draft', 'Running', 'Completed']);
+  const status = codegen.slices.find(slice => slice.name === 'TrainingJobDashboard')
+    ?.readmodels[0].fields.find(field => field.name === 'currentStatus');
+  assert.deepEqual(status?.typeRef, {
+    kind: 'CONCEPT_STATE', context: codegen.concepts[0].context, name: 'TrainingJob', id: codegen.concepts[0].id
+  });
   assert.equal(
     codegen.slices.find((slice) => slice.name === 'TrainingJobDashboard')
       ?.readmodels[0].fields.find((field) => field.name === 'currentStatus')?.type,
@@ -1967,4 +1972,55 @@ test('reports circular imports and keeps same concept names distinct across cont
   assert(model.diagnostics.some((message) => message.includes('Circular import')));
   const codegen = modelToCodegenModel(model);
   assert.equal(new Set(codegen.concepts.map((concept) => concept.id)).size, 2);
+});
+
+test('qualified values and enums keep declaration scope through lineage and export', () => {
+  const model = parseMedol(`
+    context Source {
+      type Amount = Int
+      enum Status { Open Closed }
+      value Detail { status: Status total: Amount }
+      value Snapshot { nested: Detail }
+    }
+    context Consumer {
+      enum Status { Local }
+      value Detail { unrelated: Boolean }
+      type Quantity = Source.Amount
+      slice Copy {
+        command Copy { snapshot: Source.Snapshot local: Status amount: Quantity }
+        event Copied { status: Source.Status from Copy.snapshot.nested.status }
+      }
+    }
+  `);
+  assert.deepEqual(model.diagnostics, []);
+  const exported = modelToCodegenModel(model);
+  const source = (name: string) => exported.valueTypes.find(t => t.context === 'Source' && t.name === name)!;
+  const copy = exported.slices[0];
+  assert.equal(copy.commands[0].fields[0].type, 'Source.Snapshot');
+  assert.deepEqual(copy.commands[0].fields[0].typeRef, {
+    kind: 'VALUE_TYPE', context: 'Source', name: 'Snapshot', id: source('Snapshot').id
+  });
+  assert.equal(copy.commands[0].fields[1].typeRef?.context, 'Consumer');
+  assert.equal(copy.events[0].fields[0].typeRef?.kind, 'ENUM');
+  assert.equal(source('Detail').fields[0].typeRef?.id, source('Status').id);
+  assert.equal(exported.valueTypes.find(t => t.name === 'Quantity')?.baseTypeRef?.id, source('Amount').id);
+  assert.equal(source('Amount').baseTypeRef, undefined);
+});
+
+test('foreign types require explicit ownership and cross-context cycles are rejected', () => {
+  const parsed = parseMedol(`
+    context First {
+      value Outer { nested: Second.Inner }
+      type NumberOne = Second.NumberTwo
+      enum Flag { OK }
+    }
+    context Second {
+      type NumberTwo = First.NumberOne
+      value Inner { outer: First.Outer }
+      slice Check { command Check { local: Flag missing: Unknown.Flag } }
+    }
+  `);
+  for (const error of ['unknown type Flag', 'unknown type Unknown.Flag', 'cyclic structured value', 'cyclic type definition']) {
+    assert(parsed.diagnostics.some(message => message.includes(error)), parsed.diagnostics.join('\n'));
+  }
 });
