@@ -39,6 +39,19 @@ fun startPreview(
 
 查看器用 `available(caller)` 定位本地画面，再用 `take(caller, displayedKey)` 取走完全匹配的结果。单个结果槽可被更新覆盖，两次调用之间结果可能变化。每次绘制前检查 `result.visibleFor(displayedKey, now)`，换帧、过期、失权或断流时清除叠加。有效期从采集时刻算起。输出像素映射回原图的公式为 `(xx*x + xy*y + dx, yx*x + yy*y + dy)`，显示缩放由查看器处理。
 
+## 冻结与短期保留（P2-E4）
+
+仅预览时继续调用 `offer(input)`。需要保存时，由受信采集端调用 `offer(input, original)`，传入具有相同完整帧键的模型输入和原始帧。仅在模型输入本身就是原帧时才可传入同一对象两次。两份输入均计入等待和在途字节预算，Worker 只向 Provider 传递模型输入。
+
+1. 查看器取得 `take(viewer, displayedKey)` 的结果时，Worker 才把该原帧与结果配对保留。查看器修改结果副本不影响保留内容。实时叠加仍须按原有效期清除。
+2. 冻结时把显示画面的完整帧键传回对应 Worker。调用 `pin(viewer, displayedKey)`，仅匹配已交付的原帧和结果。返回 null 表示不可捕获，禁止改用最新画面。重复冻结同一保留项返回同一个 selectionId，截止时间不顺延。
+3. 确认保存时由可信后端根据当前操作者、会话和 selectionId 解析原 pin，重新检查业务授权。调用 `stagePinned(viewer, pin, sink)`。实现 `StreamCaptureSink` 时按 selectionId 幂等写入受保护的临时存储，分别回读原始帧和结果计算 SHA-256，返回小写十六进制摘要、原帧键、选择标识和 stagingId。保留原始几何、格式、模型及来源证据。存储操作在预览锁外执行，调用方应使用有界任务队列。
+4. Worker 先独立计算两份预期摘要，写入后核对回执并复查当前授权和保留期限。失败时禁止发布临时文件，适配器负责清理或核对孤立写入。仅在可信暂存已确认或用户取消后调用 `release(viewer, pin)`。单独调用 `readPinned` 只获得副本，不能证明已保存。
+
+默认每条预览通道最多保留 32 对、合计 64 MiB。未冻结项从交付起最多保留 2 秒，可能因容量不足提前淘汰。冻结后最多保留 30 秒。活动冻结项不被新帧挤出，容量不足时继续预览但不保留新项。以上参数可通过 StreamBufferLimits 调整，不含在途输入、最新结果槽和适配器副本。
+
+通道关闭、暂停、换代、授权失效或 Worker 进程退出都会使未暂存的选择失效。冻结时长独立于预览有效期。需要先冻结再暂停的应用应在关闭通道前完成可信暂存。selectionId 仅用于关联，不能代替鉴权。平台不提供持久化存储或浏览器接口。
+
 ## Provider 契约
 
 独立部署时注册唯一匹配的 `StreamFrameProvider`。每个代次打开一个 `StreamFrameChannel`，submit 立即返回 future，close 停止未完成工作。集成 ModelIntegration 时按冻结的路由摘要和模型版本打开通道。NATIVE_STREAM 需另行实现 `NativeModelStreamAdapter`，不会自动降级。
