@@ -127,7 +127,7 @@ StreamingInferenceMetrics 按分配展示最新 StreamMetricsWindow 与资源状
 
 StreamingSourceAuthorizer.resolve 返回 StreamSourceIdentity 或空值。streamId 必须匹配，sourceRevision 为正数，authorizationScopeId 标识业务授权范围。业务方在更换检查或数据源时更新版本。会话固定创建时的身份，后续控制、分配、续租及监控提交重新核对授权。扫描器发现授权撤销或身份变化时将会话置为 Failed，保留停止和清理路径。
 
-后续数据面在订阅和每次结果交付前都应以当前权威状态调用 StreamSupervision.requireDelivery。检查包含所有者、授权、Running 状态、执行身份、租约与空闲时限。当前尚无实际传帧和推送链路。
+生成的 [实时推理数据面](model-streaming-data-plane.md) 在打开通道、接收帧、派发、完成和交付时调用 StreamSupervision.requireDelivery，核对所有者、授权、Running 状态、执行身份、租约与空闲时限。Worker 负责提供权威状态。
 
 ## 断流恢复
 
