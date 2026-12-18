@@ -25,6 +25,7 @@ const toolbarActionTitles: Record<ToolbarAction, string> = {
 
 interface PreviewToolbarProps {
   previewOnly: boolean;
+  allowReset?: boolean;
   eyebrow: string;
   title: string;
   previewMode: PreviewMode;
@@ -44,6 +45,7 @@ interface PreviewToolbarProps {
 
 export function PreviewToolbar({
   previewOnly,
+  allowReset,
   eyebrow,
   title,
   previewMode,
@@ -146,7 +148,7 @@ export function PreviewToolbar({
               <option value="user-manual-ai">User manual</option>
               <option value="model-translations">Translate model</option>
               <option value="download-translations">Download i18n</option>
-              <option value="reset">Reset MEDOL</option>
+              {allowReset && <option value="reset">Reset MEDOL</option>}
             </select>
             <select
               className="toolbar-language-select"

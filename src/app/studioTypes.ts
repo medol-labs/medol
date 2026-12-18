@@ -70,8 +70,9 @@ export const getInitialEditorPanelHeight = () => {
 export const getInitialExplorerPanelWidth = () => 240;
 
 export const formatPersistenceStatus = (
-  status: 'loading' | 'saving' | 'saved' | 'offline'
+  status: 'loading' | 'saving' | 'saved' | 'offline' | 'conflict'
 ): string => {
+  if (status === 'conflict') return 'File changed: unsaved edits';
   if (status === 'loading') return 'Loading';
   if (status === 'saving') return 'Saving';
   if (status === 'offline') return 'Offline';

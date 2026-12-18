@@ -45,6 +45,8 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
   const {
     dsl,
     updateDsl,
+    projectMode,
+    reloadProject,
     workspaces,
     versions,
     versionStatus,
@@ -60,7 +62,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
     loadVersion,
     restoreVersion,
     acceptImportedWorkspace
-  } = useModelingWorkspace(sampleDsl);
+  } = useModelingWorkspace(sampleDsl, previewOnly);
   const [previewMode, setPreviewMode] = useState<PreviewMode>('canvas');
   const [canvasShowFields, setCanvasShowFields] = useState(true);
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
@@ -211,6 +213,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
     onDocumentNavigationMessageChange: setDocumentNavigationMessage,
     onDocumentNavigationToneChange: setDocumentNavigationTone,
     onResetModel: () => {
+      if (projectMode || previewOnly || !activeWorkspaceId) return;
       setPreviewPatch(undefined);
       updateDsl(sampleDsl);
       setDslEditorVersion((version) => version + 1);
@@ -423,6 +426,8 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
     agentPanelOpen ? 'minmax(320px,34vw)' : '42px'
   }`;
   const workspaceHeaderProps = {
+    projectMode,
+    reloadProject,
     getDsl: () => dsl,
     onImported: acceptImportedWorkspace,
     workspaces,
@@ -714,6 +719,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
         style={{ gridColumn: resolvedPreviewGridColumn, gridRow: 1 }}
       >
         <PreviewToolbar
+          allowReset={!projectMode && !!activeWorkspaceId && !previewOnly}
           previewOnly={previewOnly}
           eyebrow={displayContext?.name ?? activeDomain?.name ?? canvasBoard?.name ?? 'Event Modeling'}
           title={activeAggregate?.name ?? activeConcept?.name ?? displayContext?.name ?? activeDomain?.name ?? canvasBoard?.name ?? 'Toolkit'}

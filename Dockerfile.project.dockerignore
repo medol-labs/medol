@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/**
+!public/
+!public/**
+!templates/
+!templates/**
+!scripts/project.mjs
+!index.html
+!tsconfig.json
+!vite.config.ts
+**/.DS_Store

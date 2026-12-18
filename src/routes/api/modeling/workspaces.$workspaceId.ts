@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { ProjectConflict } from '../../../server/projectWorkspace';
 import {
   readModelingWorkspace,
   removeModelingWorkspace,
@@ -25,7 +26,14 @@ export const Route = createFileRoute('/api/modeling/workspaces/$workspaceId')({
           return Response.json({ error: 'name or dsl is required' }, { status: 400 });
         }
 
-        const workspace = updateModelingWorkspace(params.workspaceId, validation);
+        let workspace;
+        try {
+          const revision = 'revision' in body && typeof body.revision === 'string' ? body.revision : undefined;
+          workspace = updateModelingWorkspace(params.workspaceId, { ...validation, revision });
+        } catch (error) {
+          if (error instanceof ProjectConflict) return Response.json({ error: error.message }, { status: 409 });
+          throw error;
+        }
         return workspace
           ? Response.json({ workspace })
           : Response.json({ error: 'workspace not found' }, { status: 404 });

@@ -5,7 +5,7 @@ import path from 'node:path';
 const currentDefaultPath = path.resolve(process.cwd(), 'data', 'medol.sqlite');
 const eventModelingDefaultPath = path.resolve(process.cwd(), 'data', 'event-modeling.sqlite');
 const agentChatDefaultPath = path.resolve(process.cwd(), 'data', 'agent-chat.sqlite');
-const databasePath = process.env.MEDOL_DB_PATH
+const databasePath = process.env.MEDOL_PROJECT_ROOT ? ':memory:' : process.env.MEDOL_DB_PATH
   ? path.resolve(process.env.MEDOL_DB_PATH)
   : process.env.EVENT_MODELING_DB_PATH
     ? path.resolve(process.env.EVENT_MODELING_DB_PATH)

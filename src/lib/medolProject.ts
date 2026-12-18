@@ -21,7 +21,8 @@ const nodeFileSystem: MedolProjectFileSystem = {
 
 export const parseMedolFile = (
   entryPath: string,
-  fileSystem: MedolProjectFileSystem = nodeFileSystem
+  fileSystem: MedolProjectFileSystem = nodeFileSystem,
+  onSources?: (sources: readonly MedolSource[]) => void
 ): EmModel => {
   const entry = normalize(resolve(entryPath));
   const sources: MedolSource[] = [];
@@ -60,6 +61,7 @@ export const parseMedolFile = (
   };
 
   visit(entry, []);
+  onSources?.(sources);
   const model = parseMedolSources(sources);
   model.diagnostics.unshift(...diagnostics);
   model.diagnosticDetails.unshift(...diagnostics.map((message) => ({ message })));

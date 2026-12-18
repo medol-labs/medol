@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { project } from '../../../server/projectWorkspace';
 import {
   createModelingWorkspace,
   listModelingWorkspaces
@@ -12,6 +13,7 @@ export const Route = createFileRoute('/api/modeling/workspaces')({
         workspaces: listModelingWorkspaces()
       }),
       POST: async ({ request }) => {
+        if (project) return Response.json({ error: 'Single project mode' }, { status: 409 });
         const body = await request.json() as { name?: unknown; dsl?: unknown };
         const validation = validateWorkspaceInput(body, true);
         if (validation.error) {

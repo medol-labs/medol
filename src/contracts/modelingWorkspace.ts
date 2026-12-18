@@ -6,6 +6,7 @@ export interface ModelingWorkspaceSummary {
 }
 
 export interface ModelingWorkspace extends ModelingWorkspaceSummary {
+  revision?: string;
   dsl: string;
   createdAt: string;
 }
@@ -39,6 +40,7 @@ export interface CreateModelingWorkspaceInput {
 }
 
 export interface UpdateModelingWorkspaceInput {
+  revision?: string;
   name?: string;
   dsl?: string;
 }

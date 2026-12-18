@@ -9,12 +9,13 @@ import type {
   ModelingWorkspaceSummary
 } from '../../contracts/modelingWorkspace';
 
-export type WorkspacePersistenceStatus = 'loading' | 'saving' | 'saved' | 'offline';
+export type WorkspacePersistenceStatus = 'loading' | 'saving' | 'saved' | 'offline' | 'conflict';
 export type WorkspaceVersionStatus = 'loading' | 'ready' | 'offline';
 
 const selectedWorkspaceStorageKey = 'event-modeling-toolkit:selected-workspace:v1';
 
-export const useModelingWorkspace = (initialDsl: string) => {
+export const useModelingWorkspace = (initialDsl: string, readOnly = false) => {
+  const [projectMode, setProjectMode] = useState(false);
   const [dsl, setDsl] = useState(initialDsl);
   const [workspaces, setWorkspaces] = useState<ModelingWorkspaceSummary[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>();
@@ -26,6 +27,22 @@ export const useModelingWorkspace = (initialDsl: string) => {
   const latestDslRef = useRef(dsl);
   const activeWorkspaceIdRef = useRef<string | undefined>(undefined);
   const lastPersistedDslRef = useRef<string | undefined>(undefined);
+  const revision = useRef<string | undefined>(undefined);
+  const pending = useRef(Promise.resolve());
+  const saveDsl = useCallback((id: string, dsl: string, signal: AbortSignal) => {
+    if (readOnly) return Promise.reject(new Error('Read-only preview'));
+    if (!revision.current) return modelingWorkspaceClient.update(id, { dsl }, signal);
+    // A cancelled fetch may already have committed. Serialize file saves and keep the returned revision.
+    const result = pending.current.then(async () => {
+      signal.throwIfAborted();
+      const workspace = await modelingWorkspaceClient.update(id, { dsl, revision: revision.current });
+      revision.current = workspace.revision;
+      lastPersistedDslRef.current = dsl;
+      return workspace;
+    });
+    pending.current = result.then(() => {}, () => {});
+    return result;
+  }, [readOnly]);
   const editedBeforeReadyRef = useRef(false);
   const requestGenerationRef = useRef(0);
   const loadControllerRef = useRef<AbortController | undefined>(undefined);
@@ -87,10 +104,12 @@ export const useModelingWorkspace = (initialDsl: string) => {
       activeWorkspaceIdRef.current = workspace.id;
       persistSelectedWorkspaceId(workspace.id);
       lastPersistedDslRef.current = workspace.dsl;
+      revision.current = workspace.revision;
+      setProjectMode(!!workspace.revision);
       mergeWorkspace(workspace);
-      void loadWorkspaceVersions(workspace.id, controller.signal);
+      if (!workspace.revision) void loadWorkspaceVersions(workspace.id, controller.signal);
 
-      const keepCurrentDsl = preserveEarlyEdit && editedBeforeReadyRef.current;
+      const keepCurrentDsl = preserveEarlyEdit && editedBeforeReadyRef.current && (!workspace.revision || readOnly);
       if (!keepCurrentDsl) {
         latestDslRef.current = workspace.dsl;
         setDsl(workspace.dsl);
@@ -104,27 +123,23 @@ export const useModelingWorkspace = (initialDsl: string) => {
       console.error(error);
       setStatus('offline');
     }
-  }, [loadWorkspaceVersions, mergeWorkspace]);
+  }, [loadWorkspaceVersions, mergeWorkspace, readOnly]);
 
   const persistCurrentDsl = useCallback(async () => {
     const workspaceId = activeWorkspaceIdRef.current;
     const currentDsl = latestDslRef.current;
-    if (!workspaceId || currentDsl === lastPersistedDslRef.current) return;
+    if (readOnly || !workspaceId || currentDsl === lastPersistedDslRef.current) return;
 
     saveControllerRef.current?.abort();
     const controller = new AbortController();
     saveControllerRef.current = controller;
     setStatus('saving');
-    const workspace = await modelingWorkspaceClient.update(
-      workspaceId,
-      { dsl: currentDsl },
-      controller.signal
-    );
+    const workspace = await saveDsl(workspaceId, currentDsl, controller.signal);
     if (controller.signal.aborted) return;
     lastPersistedDslRef.current = currentDsl;
     mergeWorkspace(workspace);
     setStatus('saved');
-  }, [mergeWorkspace]);
+  }, [mergeWorkspace, saveDsl, readOnly]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -133,6 +148,7 @@ export const useModelingWorkspace = (initialDsl: string) => {
       .then(async (listedWorkspaces) => {
         if (controller.signal.aborted) return;
         let availableWorkspaces = listedWorkspaces;
+        if (availableWorkspaces.length === 0 && readOnly) return;
         if (availableWorkspaces.length === 0) {
           const workspace = await modelingWorkspaceClient.create({
             name: 'Default workspace',
@@ -160,11 +176,11 @@ export const useModelingWorkspace = (initialDsl: string) => {
       loadControllerRef.current?.abort();
       saveControllerRef.current?.abort();
     };
-  }, [initialDsl, loadWorkspace]);
+  }, [initialDsl, loadWorkspace, readOnly]);
 
   useEffect(() => {
     const workspaceId = activeWorkspaceIdRef.current;
-    if (!ready || !workspaceId || debouncedDsl !== latestDslRef.current) return;
+    if (readOnly || !ready || !workspaceId || debouncedDsl !== latestDslRef.current) return;
     if (debouncedDsl === lastPersistedDslRef.current) {
       setStatus('saved');
       return;
@@ -176,7 +192,7 @@ export const useModelingWorkspace = (initialDsl: string) => {
     const dslToSave = debouncedDsl;
     setStatus('saving');
 
-    void modelingWorkspaceClient.update(workspaceId, { dsl: dslToSave }, controller.signal)
+    void saveDsl(workspaceId, dslToSave, controller.signal)
       .then((workspace) => {
         if (controller.signal.aborted || activeWorkspaceIdRef.current !== workspaceId) return;
         lastPersistedDslRef.current = dslToSave;
@@ -186,19 +202,19 @@ export const useModelingWorkspace = (initialDsl: string) => {
       .catch((error) => {
         if (controller.signal.aborted) return;
         console.error(error);
-        setStatus('offline');
+        setStatus(error instanceof Error && error.message === 'Project conflict' ? 'conflict' : 'offline');
       });
 
     return () => controller.abort();
-  }, [debouncedDsl, mergeWorkspace, ready]);
+  }, [debouncedDsl, mergeWorkspace, ready, saveDsl, readOnly]);
 
   const updateDsl = useCallback((nextDsl: string) => {
     editedBeforeReadyRef.current = true;
     saveControllerRef.current?.abort();
     latestDslRef.current = nextDsl;
     setDsl(nextDsl);
-    if (ready) setStatus('saving');
-  }, [ready]);
+    if (ready && !readOnly) setStatus('saving');
+  }, [ready, readOnly]);
 
   const switchWorkspace = useCallback(async (workspaceId: string) => {
     if (workspaceId === activeWorkspaceIdRef.current) return;
@@ -327,6 +343,8 @@ export const useModelingWorkspace = (initialDsl: string) => {
 
   return {
     dsl,
+    projectMode,
+    reloadProject: () => loadWorkspace('project'),
     updateDsl,
     workspaces,
     versions,

@@ -5,6 +5,9 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  define: process.env.MEDOL_PROJECT_ROOT
+    ? { 'import.meta.env.VITE_WORKSPACE_API_BASE_URL': JSON.stringify('/api/modeling') }
+    : {},
   plugins: [tanstackStart(), react(), tailwindcss()],
   resolve: {
     alias: {

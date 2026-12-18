@@ -10,6 +10,7 @@ import type {
 } from '../contracts/modelingWorkspace';
 import { hashMedolSource } from '../features/documentation/documentReferences';
 import { database } from './database';
+import { project } from './projectWorkspace';
 import { validateWorkspaceVersionInput } from './modelingWorkspaceVersionValidation';
 
 export class WorkspaceReleaseError extends Error {}
@@ -75,8 +76,10 @@ database.exec(`
 
 ensureWorkspaceHeadVersionColumn();
 ensureWorkspaceVersionReleaseColumns();
-migrateLegacyDslWorkspaces();
-backfillWorkspaceVersions();
+if (!project) {
+  migrateLegacyDslWorkspaces();
+  backfillWorkspaceVersions();
+}
 
 const listWorkspacesStatement = database.prepare(`
   SELECT id, name, dsl, head_version_id, created_at, updated_at
@@ -173,10 +176,15 @@ const insertWorkspaceVersionStatement = database.prepare(`
 `);
 
 export const listModelingWorkspaces = (): ModelingWorkspaceSummary[] => {
+  if (project) {
+    const { id, name, updatedAt } = project.read();
+    return [{ id, name, updatedAt }];
+  }
   return (listWorkspacesStatement.all() as WorkspaceRow[]).map(toSummary);
 };
 
 export const readModelingWorkspace = (workspaceId: string): ModelingWorkspace | undefined => {
+  if (project) return workspaceId === 'project' ? project.read() : undefined;
   const row = selectWorkspaceStatement.get(workspaceId) as WorkspaceRow | undefined;
   return row ? toWorkspace(row) : undefined;
 };
@@ -184,6 +192,7 @@ export const readModelingWorkspace = (workspaceId: string): ModelingWorkspace | 
 export const createModelingWorkspace = (
   input: CreateModelingWorkspaceInput
 ): ModelingWorkspace => {
+  if (project) throw new WorkspaceReleaseError('Project mode uses a single source file.');
   const workspaceId = randomUUID();
   database.transaction(() => {
     insertWorkspaceStatement.run(workspaceId, input.name, input.dsl ?? '');
@@ -207,6 +216,7 @@ export const updateModelingWorkspace = (
   workspaceId: string,
   input: UpdateModelingWorkspaceInput
 ): ModelingWorkspace | undefined => {
+  if (project) return workspaceId === 'project' ? project.save(input) : undefined;
   const current = readModelingWorkspace(workspaceId);
   if (!current) return undefined;
 
@@ -220,6 +230,7 @@ export const updateModelingWorkspace = (
 };
 
 export const removeModelingWorkspace = (workspaceId: string): boolean => {
+  if (project) return false;
   return database.transaction(() => {
     deleteWorkspaceVersionsStatement.run(workspaceId);
     return deleteWorkspaceStatement.run(workspaceId).changes > 0;
@@ -229,6 +240,7 @@ export const removeModelingWorkspace = (workspaceId: string): boolean => {
 export const listModelingWorkspaceVersions = (
   workspaceId: string
 ): ModelingWorkspaceVersionSummary[] => {
+  if (project) return [];
   return (listWorkspaceVersionsStatement.all(workspaceId) as WorkspaceVersionRow[])
     .map(toVersionSummary);
 };
@@ -237,6 +249,7 @@ export const readModelingWorkspaceVersion = (
   workspaceId: string,
   versionId: string
 ): ModelingWorkspaceVersion | undefined => {
+  if (project) return undefined;
   const row = selectWorkspaceVersionStatement.get(workspaceId, versionId) as
     | WorkspaceVersionRow
     | undefined;
@@ -247,6 +260,7 @@ export const createModelingWorkspaceVersion = (
   workspaceId: string,
   input: CreateModelingWorkspaceVersionInput
 ): { workspace: ModelingWorkspace; version: ModelingWorkspaceVersion } | undefined => {
+  if (project) throw new WorkspaceReleaseError('Use Git for project history.');
   const current = readModelingWorkspace(workspaceId);
   if (!current) return undefined;
 

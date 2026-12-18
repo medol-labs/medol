@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "project": "node scripts/project.mjs",
     "dev": "vite dev --host 0.0.0.0",
     "build": "vite build",
     "test:builtin": "node --import tsx --test src/lib/builtinLifecycle.test.ts src/lib/aiPort.test.ts src/lib/modelIntegration.test.ts src/lib/modelInference.test.ts src/lib/operationAudit.test.ts src/lib/numbering.test.ts src/lib/archiving.test.ts src/lib/documentGeneration.test.ts src/lib/managementCapabilities.test.ts src/lib/businessCalendar.test.ts src/lib/reporting.test.ts src/lib/agentAssistance.test.ts",

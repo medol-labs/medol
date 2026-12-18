@@ -1,5 +1,44 @@
 # MEDOL
 
+## Local project mode
+
+Use an existing Git checkout containing `.medol/source.medol`. From this repository:
+
+```sh
+npm run project -- open /path/to/project
+npm run project -- export /path/to/project
+```
+
+Alternatively build the development editor and mount only the project's model directory:
+
+```sh
+docker build -f Dockerfile.project -t medol-project .
+docker run --rm -p 127.0.0.1:5172:5172 -v /path/to/project/.medol:/workspace/.medol medol-project
+docker run --rm -v /path/to/project/.medol:/workspace/.medol medol-project export
+```
+
+For headless generation without the native SQLite dependency, build only the export stage:
+
+```sh
+docker build --target exporter -f Dockerfile.project -t medol-export .
+docker run --rm -v /path/to/project:/workspace medol-export
+```
+
+Use one editor server per project. The editor checks the loaded SHA-256 before replacing the file.
+The preview window never autosaves. On a conflict, use Compare with disk, copy any
+unsaved changes you want to keep, then reload and merge them against the disk version.
+Git owns model history; auxiliary SQLite data is in memory and disappears on shutdown.
+The normal SQLite studio is still available via `npm run dev`.
+
+To import **one current draft** from a healthy SQLite backup, run
+`npm run project -- migrate /path/to/project /path/to/medol.sqlite WORKSPACE_ID`.
+The database is opened read-only and an existing source file is never replaced.
+Keep the original database for versions, translations and documents.
+Export writes `.medol/codegen-model.json` with SHA-256 hashes for the entry,
+transitive imports and built-in models. Keep local imports within the project.
+When imports live outside .medol, mount the entire trusted project at /workspace
+instead of just its model directory. Use trusted local projects only.
+
 Version baselines, document revisions, generation provenance, and delivery tags
 follow [Version And Release Traceability](docs/versioning.md).
 

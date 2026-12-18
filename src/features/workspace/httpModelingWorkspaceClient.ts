@@ -111,6 +111,7 @@ export const modelingWorkspaceClient: ModelingWorkspaceClient = createHttpModeli
 const request = async <T>(url: string, init?: RequestInit): Promise<T> => {
   const response = await fetch(url, init);
   if (!response.ok) {
+    if (response.status === 409) throw new Error('Project conflict');
     const body = await response.json().catch(() => undefined) as { error?: string } | undefined;
     throw new Error(body?.error ?? `Workspace request failed with HTTP ${response.status}`);
   }

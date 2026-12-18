@@ -20,7 +20,7 @@ export function EditorToolbar({
       <WorkspaceHeader {...workspaceHeaderProps} showJourneyLink={false} />
       <div className="toolbar-actions">
         <div className="toolbar-view-controls">
-          <JourneyAcceptanceLink workspaceId={workspaceHeaderProps.activeWorkspaceId} />
+          {!workspaceHeaderProps.projectMode && <JourneyAcceptanceLink workspaceId={workspaceHeaderProps.activeWorkspaceId} />}
           <button
             type="button"
             className="direction-toggle"

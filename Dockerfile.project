@@ -1,0 +1,19 @@
+FROM node:22-bookworm-slim AS exporter
+WORKDIR /opt/medol
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=2
+COPY src ./src
+COPY scripts/project.mjs ./scripts/
+COPY tsconfig.json ./
+ENV MEDOL_PROJECT_ROOT=/workspace
+ENTRYPOINT ["node","scripts/project.mjs"]
+CMD ["export"]
+
+FROM exporter AS editor
+RUN npm rebuild better-sqlite3 || (apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates && npm rebuild better-sqlite3 && rm -rf /var/lib/apt/lists/*)
+COPY public ./public
+COPY templates ./templates
+COPY index.html vite.config.ts ./
+ENV MEDOL_HOST=0.0.0.0
+EXPOSE 5172
+CMD ["open"]
