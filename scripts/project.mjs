@@ -19,7 +19,7 @@ if (action === 'migrate') {
   mkdirSync(dir, { recursive: true });
   if (!lstatSync(dir).isDirectory()) throw new Error('Invalid project directory');
   writeFileSync(source, workspace.dsl, { flag: 'wx' });
-} else if (action === 'export') {
+} else if (['export', 'validate', 'i18n'].includes(action)) {
   if (!lstatSync(dir).isDirectory() || !lstatSync(source).isFile()) throw new Error('Invalid project source');
   const json = execFileSync(process.execPath, ['--import', 'tsx', 'src/lib/dslToCodegenModelCli.ts', source, '--project-root', resolve(root)], {
     cwd: app, maxBuffer: 128 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit']
@@ -35,12 +35,19 @@ if (action === 'migrate') {
       digest.update(file).update('\0').update(readFileSync(resolve(app, file))).update('\0');
     }
     model.metadata.exporterSha256 = digest.digest('hex');
+    if (action === 'validate') {
+      console.log('Validated', source, model.metadata.source.sha256);
+      process.exit(0);
+    }
     writeFileSync(tmp, JSON.stringify(model, null, 2) + '\n', { flag: 'wx' });
     for (const [name, hash] of Object.entries(model.metadata.dependencies)) {
       if (!name.startsWith('<builtin:') && hash !== createHash('sha256').update(readFileSync(resolve(root, name))).digest('hex')) {
         throw new Error('Source changed during export: ' + name);
       }
     }
+    const { tsImport } = await import('tsx/esm/api');
+    const { projectTranslations } = await tsImport('../src/features/model-i18n/projectTranslations.ts', import.meta.url);
+    projectTranslations(root).sync(model, action === 'i18n' ? dbPath || 'zh-CN' : undefined);
     renameSync(tmp, file);
   } finally {
     rmSync(tmp, { force: true });
@@ -52,4 +59,4 @@ if (action === 'migrate') {
   const server = await createServer({ root: app, server: { host: process.env.MEDOL_HOST || '127.0.0.1', strictPort: true } });
   await server.listen();
   server.printUrls();
-} else throw new Error('Expected open, migrate or export');
+} else throw new Error('Expected open, migrate, validate, i18n or export');

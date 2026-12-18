@@ -21,6 +21,7 @@ import {
 type DocumentNavigationTone = 'info' | 'warning';
 
 interface UseToolbarActionsOptions {
+  projectMode: boolean;
   activeWorkspaceId?: string;
   dsl: string;
   emModelJson: string;
@@ -37,6 +38,7 @@ interface UseToolbarActionsOptions {
 }
 
 export const useToolbarActions = ({
+  projectMode,
   activeWorkspaceId,
   dsl,
   emModelJson,
@@ -81,7 +83,7 @@ export const useToolbarActions = ({
         });
       } else if (toolbarAction === 'svg' && flowNodes.length > 0) {
         exportFlowViewportToSvg(getImageExportOptions(flowNodes, 'medol-model.svg'));
-      } else if (isDocumentationAction(toolbarAction)) {
+      } else if (!projectMode && isDocumentationAction(toolbarAction)) {
         const kind = documentationKindFromAction(toolbarAction);
         const document = await generateModelingDocument({
           dsl,
@@ -125,7 +127,7 @@ export const useToolbarActions = ({
             );
           }
         });
-        if (result.markdown && activeWorkspaceId) {
+        if (!projectMode && result.markdown && activeWorkspaceId) {
           await createDocument({
             title: result.title ?? `Model translations ${result.locale}`,
             kind: 'model-translations',

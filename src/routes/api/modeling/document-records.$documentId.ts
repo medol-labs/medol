@@ -10,12 +10,14 @@ export const Route = createFileRoute('/api/modeling/document-records/$documentId
   server: {
     handlers: {
       GET: ({ params }) => {
+        if (process.env.MEDOL_PROJECT_ROOT) return new Response(null, { status: 404 });
         const document = readModelingDocument(params.documentId);
         return document
           ? Response.json({ document })
           : Response.json({ error: 'document not found' }, { status: 404 });
       },
       PUT: async ({ request, params }) => {
+        if (process.env.MEDOL_PROJECT_ROOT) return new Response(null, { status: 404 });
         const body = await request.json() as Record<string, unknown>;
         const validation = validateUpdateDocumentInput(body);
         if (!validation.value) {
@@ -27,6 +29,7 @@ export const Route = createFileRoute('/api/modeling/document-records/$documentId
           : Response.json({ error: 'document not found' }, { status: 404 });
       },
       DELETE: ({ params }) => {
+        if (process.env.MEDOL_PROJECT_ROOT) return new Response(null, { status: 404 });
         return removeModelingDocument(params.documentId)
           ? new Response(null, { status: 204 })
           : Response.json({ error: 'document not found' }, { status: 404 });

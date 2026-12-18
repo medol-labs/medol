@@ -1,7 +1,10 @@
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute, Link, notFound } from '@tanstack/react-router';
 import { JourneyAcceptanceWorkspace } from '../features/journey-acceptance/JourneyAcceptanceWorkspace';
 
 export const Route = createFileRoute('/journey-acceptance')({
+  beforeLoad: () => {
+    if (import.meta.env.MEDOL_PROJECT_MODE) throw notFound();
+  },
   validateSearch: (search: Record<string, unknown>) => ({
     workspaceId: typeof search.workspaceId === 'string' ? search.workspaceId : ''
   }),

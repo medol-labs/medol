@@ -10,10 +10,10 @@ ENTRYPOINT ["node","scripts/project.mjs"]
 CMD ["export"]
 
 FROM exporter AS editor
-RUN npm rebuild better-sqlite3 || (apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates && npm rebuild better-sqlite3 && rm -rf /var/lib/apt/lists/*)
 COPY public ./public
 COPY templates ./templates
 COPY index.html vite.config.ts ./
-ENV MEDOL_HOST=0.0.0.0
+RUN mkdir -p .tanstack node_modules/.vite-temp node_modules/.vite && chmod 1777 .tanstack node_modules/.vite-temp node_modules/.vite src
+ENV MEDOL_HOST=0.0.0.0 MEDOL_PROJECT_SQLITE=node
 EXPOSE 5172
 CMD ["open"]

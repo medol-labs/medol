@@ -27,7 +27,7 @@ interface ModelExplorerProps {
     slice: EmSlice,
     status: AgentSliceStatus
   ) => void;
-  onLocateDocumentation: (sourceIds: string[]) => void;
+  onLocateDocumentation?: (sourceIds: string[]) => void;
   onCollapse?: () => void;
 }
 
@@ -457,8 +457,9 @@ function DocumentationLocator({
 }: {
   sourceIds: string[];
   availableRefs: ReadonlySet<string>;
-  onLocate: (sourceIds: string[]) => void;
+  onLocate?: (sourceIds: string[]) => void;
 }) {
+  if (!onLocate) return null;
   const matchingSourceIds = sourceIds.filter((sourceId) => availableRefs.has(sourceId));
   return (
     <button

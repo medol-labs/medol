@@ -24,6 +24,7 @@ const toolbarActionTitles: Record<ToolbarAction, string> = {
 };
 
 interface PreviewToolbarProps {
+  projectMode?: boolean;
   previewOnly: boolean;
   allowReset?: boolean;
   eyebrow: string;
@@ -44,6 +45,7 @@ interface PreviewToolbarProps {
 }
 
 export function PreviewToolbar({
+  projectMode,
   previewOnly,
   allowReset,
   eyebrow,
@@ -88,7 +90,7 @@ export function PreviewToolbar({
             <option value="analysis">Business Analysis</option>
             <option value="canvas">Model Canvas</option>
             <option value="global">Domain Map</option>
-            <option value="documents">Documents</option>
+            {!projectMode && <option value="documents">Documents</option>}
             <option value="layout">Page Structure (Auxiliary)</option>
           </select>
         </div>
@@ -137,6 +139,7 @@ export function PreviewToolbar({
               <option value="config">Config JSON</option>
               <option value="png">Export PNG</option>
               <option value="svg">Export SVG</option>
+              {!projectMode && <optgroup label="Documents">
               <option value="prd-ai">PRD</option>
               <option value="software-design-ai">Software design</option>
               <option value="database-design-ai">Database design</option>
@@ -146,6 +149,7 @@ export function PreviewToolbar({
               <option value="diagrams-ai">Diagrams</option>
               <option value="installation-manual-ai">Installation manual</option>
               <option value="user-manual-ai">User manual</option>
+              </optgroup>}
               <option value="model-translations">Translate model</option>
               <option value="download-translations">Download i18n</option>
               {allowReset && <option value="reset">Reset MEDOL</option>}
@@ -154,8 +158,8 @@ export function PreviewToolbar({
               className="toolbar-language-select"
               value={documentationLanguage}
               onChange={(event) => onDocumentationLanguageChange(event.target.value as DocumentationLanguage)}
-              aria-label="Document language"
-              title="Document language"
+              aria-label="Export language"
+              title="Export language"
             >
               <option value="en">EN</option>
               <option value="zh-CN">中文</option>

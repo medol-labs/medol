@@ -18,6 +18,7 @@ const actionSchema = z.discriminatedUnion('action', [
 ]);
 
 function withWorkspace(request: Request, action: (workspaceId: string, params: URLSearchParams) => Response | Promise<Response>) {
+  if (process.env.MEDOL_PROJECT_ROOT) return new Response(null, { status: 404 });
   const params = new URL(request.url).searchParams;
   const workspaceId = params.get('workspaceId');
   if (!workspaceId || !readModelingWorkspace(workspaceId)) {

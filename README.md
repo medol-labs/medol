@@ -2,6 +2,37 @@
 
 ## Local project mode
 
+In a project initialized by the generator, use the checked-in launcher from
+the project root. Docker and a POSIX shell are enough; Node is in the images.
+Build the two local development tags in this repository first:
+
+```sh
+docker build --target exporter -f Dockerfile.project -t medol-export:p1 .
+docker build -f Dockerfile.project -t medol-project:p1 .
+```
+
+```sh
+./medol studio           # http://127.0.0.1:5172 (override MEDOL_PORT)
+./medol validate         # read-only
+./medol i18n zh-CN       # refresh export and list missing texts on stdout
+./medol export           # update export and synchronize existing translations
+```
+
+Commit `.medol/model-translations.json` with the export. Translations match
+exact source texts. Removed texts move to `obsolete` and are restored when
+they return. After a model change sync before editing translations. Authored
+`.medol/translations.json` is separate and is not rewritten by this command.
+The project image uses Node SQLite for temporary auxiliary tables only.
+
+Project mode owns modeling, validation, translations and the standard export.
+Generate project deliverables from that export with the code generator's
+optional `docs` and `simulation` targets. They are disabled in new workspaces
+until selected. Review and version documents, authored workflows and accepted
+cases in the business repository. The Documents and Journey Acceptance screens
+and their APIs are unavailable in project mode. Legacy SQLite workspaces and
+standalone documentation CLIs remain available; historical reviews and authored
+documents are not migrated or approved by exporting the model.
+
 Use an existing Git checkout containing `.medol/source.medol`. From this repository:
 
 ```sh

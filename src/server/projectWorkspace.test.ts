@@ -6,6 +6,33 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { projectWorkspace, ProjectConflict } from './projectWorkspace';
+import { projectTranslations } from '../features/model-i18n/projectTranslations';
+import { hashMedolSource } from '../features/documentation/documentReferences';
+
+test('project translations survive export and reject stale saves', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'medol-i18n-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const model = join(dir, '.medol');
+  mkdirSync(model);
+  const source = 'context Orders { concept Order {} }';
+  writeFileSync(join(model, 'source.medol'), source);
+  const file = join(model, 'model-translations.json');
+  const first = projectTranslations(dir);
+  const stale = projectTranslations(dir);
+  first.update('fr', hashMedolSource(source), {Order: 'Commande', Removed: 'Ancien'});
+  assert.throws(() => stale.update('fr', hashMedolSource(source), {Order: 'Other'}), /changed/);
+  const run = (action: string) => execFileSync(process.execPath, ['scripts/project.mjs', action, dir], {stdio: 'pipe'});
+  const original = readFileSync(file, 'utf8');
+  run('validate');
+  assert.equal(readFileSync(file, 'utf8'), original);
+  run('export');
+  const updated = readFileSync(file, 'utf8');
+  const bundle = JSON.parse(updated);
+  assert.equal(bundle.obsolete.fr.Removed, 'Ancien');
+  assert.equal(bundle.translations.fr.Order, 'Commande');
+  run('export');
+  assert.equal(readFileSync(file, 'utf8'), updated);
+});
 
 test('project export fingerprints transitive files and builtins without absolute paths', t => {
   const dir = mkdtempSync(join(tmpdir(), 'medol-export-'));
@@ -77,5 +104,12 @@ test('project repository isolates both SQLite stores and blocks legacy mutations
     assert.equal(repository.removeModelingWorkspace('project'), false);
     assert.throws(() => repository.createModelingWorkspace({name: 'Other'}));
     assert.throws(() => repository.createModelingWorkspaceVersion('project', {}));
+    for (const route of ['journeys', 'documents', 'document-export', 'document-records', 'document-records.$documentId']) {
+      const {Route} = await import('./src/routes/api/modeling/' + route + '.ts');
+      for (const handler of Object.values(Route.options.server.handlers)) {
+        const result = await handler({request: new Request('http://localhost/?workspaceId=project')});
+        assert.equal(result.status, 404, route);
+      }
+    }
   `], {env: {...process.env, MEDOL_PROJECT_ROOT: dir}});
 });

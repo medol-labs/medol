@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import { openDatabase } from './openDatabase';
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
@@ -21,5 +21,5 @@ const databasePath = process.env.MEDOL_PROJECT_ROOT ? ':memory:' : process.env.M
 
 mkdirSync(path.dirname(databasePath), { recursive: true });
 
-export const database = new Database(databasePath);
+export const database = openDatabase(databasePath);
 database.pragma('journal_mode = WAL');

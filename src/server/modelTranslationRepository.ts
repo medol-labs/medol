@@ -1,5 +1,8 @@
 import type { ModelTranslations } from '../features/model-i18n/modelTranslation';
 import { database } from './database';
+import { projectTranslations } from '../features/model-i18n/projectTranslations';
+
+const local = () => process.env.MEDOL_PROJECT_ROOT ? projectTranslations(process.env.MEDOL_PROJECT_ROOT) : undefined;
 
 interface TranslationRow {
   source_text: string;
@@ -67,10 +70,13 @@ const upsertTranslation = database.prepare(`
 `);
 
 export const listModelTranslationLocales = (workspaceId: string): string[] =>
+  local()?.locales ??
   (database.prepare('SELECT DISTINCT locale FROM model_translations WHERE workspace_id = ? ORDER BY locale')
     .all(normalizeWorkspaceId(workspaceId)) as { locale: string }[]).map(row => row.locale);
 
 export const readModelTranslations = (scope: TranslationScope): ModelTranslations => {
+  const bundle = local();
+  if (bundle) return bundle.get(scope.locale);
   const rows = selectTranslations.all(
     normalizeWorkspaceId(scope.workspaceId),
     scope.sourceHash,
@@ -83,6 +89,7 @@ export const readReusableModelTranslations = (
   scope: TranslationScope,
   sourceTexts: string[]
 ): ModelTranslations => {
+  if (process.env.MEDOL_PROJECT_ROOT) return {};
   const requested = [...new Set(sourceTexts.map((sourceText) => sourceText.trim()).filter(Boolean))];
   if (requested.length === 0) return {};
 
@@ -104,6 +111,8 @@ export const readReusableModelTranslations = (
 export const upsertModelTranslations = (
   input: UpsertModelTranslationsInput
 ): void => {
+  const bundle = local();
+  if (bundle) return bundle.update(input.locale, input.sourceHash, input.translations);
   const workspaceId = normalizeWorkspaceId(input.workspaceId);
   const transaction = database.transaction(() => {
     Object.entries(input.translations)

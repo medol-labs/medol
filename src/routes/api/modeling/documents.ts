@@ -37,6 +37,7 @@ export const Route = createFileRoute('/api/modeling/documents')({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        if (process.env.MEDOL_PROJECT_ROOT) return new Response(null, { status: 404 });
         const body = await request.json() as {
           medol?: unknown;
           dsl?: unknown;

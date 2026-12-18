@@ -15,7 +15,7 @@ export type WorkspaceVersionStatus = 'loading' | 'ready' | 'offline';
 const selectedWorkspaceStorageKey = 'event-modeling-toolkit:selected-workspace:v1';
 
 export const useModelingWorkspace = (initialDsl: string, readOnly = false) => {
-  const [projectMode, setProjectMode] = useState(false);
+  const [projectMode, setProjectMode] = useState(Boolean(import.meta.env.MEDOL_PROJECT_MODE));
   const [dsl, setDsl] = useState(initialDsl);
   const [workspaces, setWorkspaces] = useState<ModelingWorkspaceSummary[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>();

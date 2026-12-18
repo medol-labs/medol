@@ -63,7 +63,8 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
     restoreVersion,
     acceptImportedWorkspace
   } = useModelingWorkspace(sampleDsl, previewOnly);
-  const [previewMode, setPreviewMode] = useState<PreviewMode>('canvas');
+  const [requestedPreview, setPreviewMode] = useState<PreviewMode>('canvas');
+  const previewMode = projectMode && requestedPreview === 'documents' ? 'canvas' : requestedPreview;
   const [canvasShowFields, setCanvasShowFields] = useState(true);
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
   const [explorerPanelOpen, setExplorerPanelOpen] = useState(false);
@@ -94,7 +95,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
     createDocument,
     saveDocument,
     deleteDocument
-  } = useModelingDocuments(activeWorkspaceId);
+  } = useModelingDocuments(projectMode ? undefined : activeWorkspaceId);
   const {
     agentSliceStatuses,
     updateSliceAgentStatus
@@ -202,6 +203,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
     modelTranslationMessage,
     runToolbarAction
   } = useToolbarActions({
+    projectMode,
     activeWorkspaceId,
     dsl,
     emModelJson,
@@ -481,7 +483,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
                 onSelectConcept={selectConcept}
                 onSelectSlice={selectSlice}
                 onChangeSliceAgentStatus={updateSliceAgentStatus}
-                onLocateDocumentation={(sourceIds) => void locateDocumentation(sourceIds)}
+                onLocateDocumentation={projectMode ? undefined : locateDocumentation}
                 onCollapse={() => setExplorerPanelOpen(false)}
               />
               <div
@@ -609,7 +611,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
                     onSelectConcept={selectConcept}
                     onSelectSlice={selectSlice}
                     onChangeSliceAgentStatus={updateSliceAgentStatus}
-                    onLocateDocumentation={(sourceIds) => void locateDocumentation(sourceIds)}
+                    onLocateDocumentation={projectMode ? undefined : locateDocumentation}
                     onCollapse={() => setExplorerPanelOpen(false)}
                   />
                   <div
@@ -719,6 +721,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
         style={{ gridColumn: resolvedPreviewGridColumn, gridRow: 1 }}
       >
         <PreviewToolbar
+          projectMode={projectMode}
           allowReset={!projectMode && !!activeWorkspaceId && !previewOnly}
           previewOnly={previewOnly}
           eyebrow={displayContext?.name ?? activeDomain?.name ?? canvasBoard?.name ?? 'Event Modeling'}
