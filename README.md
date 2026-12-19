@@ -8,15 +8,28 @@ Build the two local development tags in this repository first:
 
 ```sh
 docker build --target exporter -f Dockerfile.project -t medol-export:p1.2 .
-docker build -f Dockerfile.project -t medol-project:p1.2 .
+docker build -f Dockerfile.project -t medol-project:p3.3 .
 ```
 
 ```sh
 ./medol studio           # http://127.0.0.1:5172 (override MEDOL_PORT)
+./medol studio --diff    # load semantic impact from the generator on launch
 ./medol validate         # read-only
 ./medol i18n zh-CN       # refresh export and list missing texts on stdout
 ./medol export           # update export and synchronize existing translations
 ```
+
+In project mode, open **Project status** next to the disk comparison button.
+Overview shows the saved source digest, export freshness, pinned generator,
+pending decisions and per-target input hashes. Matching inputs do not prove
+generated files are unchanged or that a build passed. Run `./medol check`
+for generation verification. Diagnostics reflect the editor buffer.
+
+For Model impact, export first, then start `./medol studio --diff` with the
+current launcher and compatible pinned generator and editor. It compares the
+Git HEAD export with the current export and mounts the report read-only for
+this session. Re-export and restart after edits. Normal studio startup does
+not require Git or the generator. SQLite workspaces have no project panel.
 
 Commit `.medol/model-translations.json` with the export. Translations match
 exact source texts. Removed texts move to `obsolete` and are restored when

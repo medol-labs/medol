@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { ProjectConflict } from '../../../server/projectWorkspace';
+import { project, ProjectConflict } from '../../../server/projectWorkspace';
 import {
   readModelingWorkspace,
   removeModelingWorkspace,
@@ -10,7 +10,15 @@ import { validateWorkspaceInput } from '../../../server/modelingWorkspaceValidat
 export const Route = createFileRoute('/api/modeling/workspaces/$workspaceId')({
   server: {
     handlers: {
-      GET: ({ params }) => {
+      GET: ({ params, request }) => {
+        if (new URL(request.url).searchParams.get('view') === 'status') {
+          if (!project || params.workspaceId !== 'project') return new Response(null, {status: 404});
+          try {
+            return Response.json(project.status(), {headers: {'Cache-Control': 'no-store'}});
+          } catch {
+            return Response.json({error: 'Cannot read project metadata'}, {status: 422});
+          }
+        }
         const workspace = readModelingWorkspace(params.workspaceId);
         return workspace
           ? Response.json({ workspace })

@@ -368,6 +368,8 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
   }`;
   const workspaceHeaderProps = {
     projectMode,
+    diagnostics: model.diagnostics,
+    modelStatus,
     reloadProject,
     getDsl: () => dsl,
     onImported: acceptImportedWorkspace,

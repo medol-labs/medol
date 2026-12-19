@@ -101,6 +101,12 @@ test('project repository isolates both SQLite stores and blocks legacy mutations
     assert.ok(database.memory && documentDatabase.memory);
     assert.equal(repository.listModelingWorkspaces().length, 1);
     assert.equal(repository.readModelingWorkspace('project').dsl, 'original');
+    const byId = await import('./src/routes/api/modeling/workspaces.$workspaceId.ts');
+    const status = workspaceId => byId.Route.options.server.handlers.GET({
+      params: {workspaceId}, request: new Request('http://localhost/api/modeling/workspaces/' + workspaceId + '?view=status')
+    });
+    assert.equal(status('other').status, 404);
+    assert.equal((await status('project').json()).exported, 'Missing');
     assert.equal(repository.removeModelingWorkspace('project'), false);
     assert.throws(() => repository.createModelingWorkspace({name: 'Other'}));
     assert.throws(() => repository.createModelingWorkspaceVersion('project', {}));

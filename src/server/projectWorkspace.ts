@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import type { ModelingWorkspace, UpdateModelingWorkspaceInput } from '../contracts/modelingWorkspace';
+import { readProjectStatus } from './projectStatus';
 
 export class ProjectConflict extends Error {}
 
@@ -41,7 +42,7 @@ export function projectWorkspace(directory: string) {
       rmSync(tmp, { force: true });
     }
   };
-  return { read, save };
+  return { read, save, status: () => readProjectStatus(root, process.env.MEDOL_PROJECT_IMPACT) };
 }
 
 export const project = process.env.MEDOL_PROJECT_ROOT

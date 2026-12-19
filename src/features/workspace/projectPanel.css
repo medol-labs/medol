@@ -1,0 +1,37 @@
+.project-header { display: flex; align-items: center; gap: 4px; color: #475569; font-size: 12px; }
+.project-header > button, .project-panel button {
+  display: inline-flex; gap: 6px; align-items: center; justify-content: center;
+  min-height: 30px; padding: 6px; border: 0; border-radius: 4px;
+  background: transparent; color: inherit; cursor: pointer;
+}
+.project-header > button:hover, .project-panel button:hover { background: #eef2f6; }
+.project-header > button:first-child { color: #183653; font-weight: 600; }
+.project-header > span, .project-panel header strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@container workspace-header (max-width: 235px) {
+  .project-header > button span { display: none; }
+}
+.project-panel {
+  width: min(640px, 95vw); max-height: 85dvh; margin: auto; padding: 0;
+  color: #26384b; font-size: 13px; font-weight: 400; border: 1px solid #ced8e3;
+  border-radius: 8px; background: white; box-shadow: 0 14px 60px #11294026;
+}
+.project-panel[open] { display: flex; flex-direction: column; }
+.project-panel::backdrop { background: #16243755; }
+.project-panel header, .project-panel nav, .project-panel label { display: flex; align-items: center; gap: 6px; }
+.project-panel header { padding: 14px 18px 6px; font-size: 16px; }
+.project-panel header strong { flex: 1; }
+.project-panel nav { padding: 0 14px; border-bottom: 1px solid #e1e7ee; flex-wrap: wrap; }
+.project-panel nav button { padding: 9px 6px; font-size: 12px; border-radius: 0; border-bottom: 2px solid transparent; }
+.project-panel nav [aria-pressed=true] { color: #1d4ed8; border-bottom-color: currentColor; }
+.project-panel section { padding: 18px; overflow: auto; overflow-wrap: anywhere; white-space: normal; }
+.project-panel dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 22px; margin-bottom: 20px; }
+.project-panel dt, .project-panel th, .project-panel code, .project-panel small { color: #576a7d; font-size: 12px; }
+.project-panel h3 { font-weight: 600; margin-bottom: 8px; }
+.project-panel table { width: 100%; border-collapse: collapse; text-align: left; }
+.project-panel th, .project-panel td { padding: 8px 4px; border-bottom: 1px solid #e1e7ee; }
+.project-panel [data-state] { color: #984409; }
+.project-panel [data-state="Current"], .project-panel [data-state="Inputs match"] { color: #08755e; }
+.project-panel .project-notice { margin-bottom: 12px; color: #984409; }
+.project-panel label { padding: 6px 8px; margin: 12px 0; border: 1px solid #ced8e3; border-radius: 4px; }
+.project-panel input { width: 100%; min-width: 0; }
+.project-panel article, .project-panel li { display: grid; gap: 3px; padding: 10px 0; border-top: 1px solid #e1e7ee; }

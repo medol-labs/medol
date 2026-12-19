@@ -4,6 +4,7 @@ import { DiffEditor } from '@monaco-editor/react';
 import { modelingWorkspaceClient } from '../features/workspace/httpModelingWorkspaceClient';
 import { formatPersistenceStatus } from './studioTypes';
 import { WorkspaceSwitcher } from '../features/workspace/WorkspaceSwitcher';
+import { ProjectPanel } from '../features/workspace/ProjectPanel';
 import { WorkspaceTransfer } from '../features/workspace/WorkspaceTransfer';
 import { WorkspaceVersionPanel } from '../features/workspace/WorkspaceVersionPanel';
 import type {
@@ -20,6 +21,8 @@ import type {
 
 export interface WorkspaceHeaderProps {
   projectMode?: boolean;
+  diagnostics?: string[];
+  modelStatus?: string;
   reloadProject?: () => Promise<void>;
   getDsl: () => string;
   onImported: (workspace: ModelingWorkspace) => Promise<void>;
@@ -40,6 +43,8 @@ export interface WorkspaceHeaderProps {
 
 export function WorkspaceHeader({
   projectMode,
+  diagnostics,
+  modelStatus,
   reloadProject,
   workspaces,
   activeWorkspaceId,
@@ -75,9 +80,10 @@ export function WorkspaceHeader({
       void reloadProject?.();
     };
     return (
-      <div className="workspace-header">
-        <span title={activeWorkspace?.name}>source.medol</span>
-        <span role="status">{formatPersistenceStatus(persistenceStatus)}</span>
+      <div className="workspace-header project-header">
+        <ProjectPanel name={activeWorkspace?.name} diagnostics={diagnostics ?? []} modelStatus={modelStatus}
+          persistence={formatPersistenceStatus(persistenceStatus)} />
+        <span role="status" title={formatPersistenceStatus(persistenceStatus)}>{formatPersistenceStatus(persistenceStatus)}</span>
         <button type="button" title="Compare with disk" disabled={busy} onClick={compare}><GitCompare size={16} /></button>
         <button type="button" title="Reload from disk" disabled={busy} onClick={reload}><RefreshCw size={16} /></button>
         <dialog ref={dialog} className="m-auto w-[90vw] p-4" aria-label="Compare with disk">
