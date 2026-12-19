@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react';
-import { JourneyAcceptanceLink, WorkspaceHeader, type WorkspaceHeaderProps } from './WorkspaceHeader';
+import { WorkspaceHeader, type WorkspaceHeaderProps } from './WorkspaceHeader';
 
 interface EditorToolbarProps extends WorkspaceHeaderProps {
   onSearch: () => void;
@@ -17,10 +17,9 @@ export function EditorToolbar({
 }: EditorToolbarProps) {
   return (
     <header className="studio-toolbar">
-      <WorkspaceHeader {...workspaceHeaderProps} showJourneyLink={false} />
+      <WorkspaceHeader {...workspaceHeaderProps} />
       <div className="toolbar-actions">
         <div className="toolbar-view-controls">
-          {!workspaceHeaderProps.projectMode && <JourneyAcceptanceLink workspaceId={workspaceHeaderProps.activeWorkspaceId} />}
           <button
             type="button"
             className="direction-toggle"

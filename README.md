@@ -28,10 +28,8 @@ Project mode owns modeling, validation, translations and the standard export.
 Generate project deliverables from that export with the code generator's
 optional `docs` and `simulation` targets. They are disabled in new workspaces
 until selected. Review and version documents, authored workflows and accepted
-cases in the business repository. The Documents and Journey Acceptance screens
-and their APIs are unavailable in project mode. Legacy SQLite workspaces and
-standalone documentation CLIs remain available; historical reviews and authored
-documents are not migrated or approved by exporting the model.
+cases in the business repository. Document generation and journey review belong to the generated project.
+Legacy workspace archives retain historical records; exporting a model does not approve or migrate them.
 
 See [Export coverage and migration boundaries](docs/export-coverage.md) for
 the mapping from editor semantics to project deliverables.
@@ -81,13 +79,12 @@ follow [Version And Release Traceability](docs/versioning.md).
 The workspace header provides **Export workspace** and **Import workspace** icon actions.
 Export downloads a versioned `.medol-workspace.json` package containing the current editor
 model source, saved model versions/releases, saved documents, generated Markdown baselines,
-document revisions/source associations, workspace translations, and saved journey drafts, approvals, and parameter sets. Save document edits before
-exporting. Chat history, temporary agent execution state, local preferences, and credentials
+document revisions/source associations, workspace translations, and saved journey drafts, approvals, and parameter sets. Chat history, temporary agent execution state, local preferences, and credentials
 are not included. Referenced external files are not embedded; make them available separately.
 
 Import always creates and selects a new workspace; it never replaces an existing one.
 Workspace, version, document, and revision IDs are remapped while preserving their associations.
-Imported documents remain editable and can be regenerated using the preserved baseline.
+Imported historical documents remain available through workspace archive export only.
 Packages are limited to 64 MiB and validated before insertion; insertion errors roll back both
 stores. Keep normal database backups as well: attached SQLite databases in WAL mode do not
 guarantee cross-file atomicity during a machine/power failure. Packages can contain sensitive
@@ -98,7 +95,7 @@ Run `npm run test:workspace-archive` to verify round-trip and rollback behavior.
 
 MEDOL is a Domain Design Language for describing business domains, bounded contexts, concepts, event-modeling timelines, read models, rules, UI interactions, and code-generation intent.
 
-The project provides a Langium language implementation, Monaco editor, React Flow visual model, agentic modeling workflow, design-document generation, and adapters for application code generation. Each `slice` is rendered as a timeline column in the order it appears in MEDOL.
+The project provides a Langium language implementation, Monaco editor, React Flow visual model, agentic modeling workflow, and adapters for application code generation. Each `slice` is rendered as a timeline column in the order it appears in MEDOL.
 
 ## Project Vision
 
@@ -161,9 +158,8 @@ slice 1 { command, event, GWT business rules }
 - Slice columns arranged left to right by timeline/order.
 - Lane-based rendering for UI, command, event, GWT, read model, automation, policy, and hotspot elements.
 - Agentic conversation with persisted history, project knowledge, MEDOL patch proposals, editor diff preview, and explicit apply.
-- Spec-driven generation of PRD, software design, database design, process, test outline, installation manual, user manual, and acceptance material.
+- Standard export for downstream documentation and Simulation generators.
 - Context/slice-scoped model internationalization with a reusable terminology glossary for generated code and documents.
-- Editable Markdown document workspace with live preview and workspace-scoped SQLite persistence.
 - MEDOL to `EmModel` JSON export for code generation.
 - MEDOL to normalized `CodegenModel` export for frontend and backend generators.
 - `config.json` to MEDOL conversion.
@@ -200,7 +196,7 @@ the library. A same-named user-defined context is not treated as built-in.
 Business Analysis remains available. Select a context or business object to inspect
 lifecycle operations, projection selection conditions, and issues requiring review.
 Source actions locate the corresponding declaration without leaving analysis; canvas
-actions open the related model. Model Canvas, Domain Map, Documents, and the auxiliary
+actions open the related model. Model Canvas, Domain Map, and the auxiliary
 Page Structure view remain available.
 
 Analysis is read-only and does not execute commands or external ports. A matched
@@ -232,58 +228,24 @@ rules, review meanings, and current expression boundaries.
 
 ## Journey Acceptance
 
-In project mode run `./medol export` and use the optional Simulation target
+Run `./medol export` and use the optional Simulation target
 in the application repository. See its generated `JOURNEYS.md` and
 `src/journey-acceptance.mjs` for authoring, review and revision. The model
 export describes possible steps, not approvals. To move a legacy reviewed
-case, export its v1 bundle and matching model, then use Simulation adoption
-or start a new draft from that bundle and review against the current model.
+case, use an existing v1 bundle and matching model, or extract one historical
+version from a workspace archive. Example using jq (zero-based history index):
 
-### Legacy SQLite workspaces
+```sh
+jq -e '.journeys.history[0] | select(.item != null) |
+  {schemaVersion:1, model, cases:[.item]}' backup.medol-workspace.json > historical.json
+node simulation/src/journey-acceptance.mjs draft .medol/codegen-model.json CASE_ID new-draft.json historical.json
+```
 
-Open **Journey Acceptance** from the workspace header and select a saved model version.
-New cases open directly in the business action chooser. Edit starting conditions, actions,
-and expected results in place. Use **Details & parameters** to edit the case title,
-model version, intent, or runtime parameters. The guided editor suggests related results
-from the saved model and fills a field only when it has a single compatible source with the same name. Authors
-choose the expected count or field value. The review shows the steps and bindings as
-a read-only summary and highlights changes since the most recent approval.
-
-Register the preparation catalog once per workspace. New cases can pick from registered
-flows, and existing drafts can explicitly reload those definitions. Workspace archives
-include the catalog. MEDOL stores flow IDs and typed inputs and outputs. Adapter code and
-environment configuration stay in the Simulation project. In shared mode, catalog
-registration uses the workspace reviewer permission.
-
-Save a draft for later or use **Save and submit** to validate it for review. Approve the
-submitted revision from its review view.
-Validation identifies the step that needs attention. A Then phase requires an
-observation of business state. Preparation inputs and expected record counts must
-satisfy their declared ranges. Editing the draft leaves approved versions intact.
-Parameter set versions can be added to an approved case without changing the case approval.
-
-Local review is recorded as `Local workspace`. In shared installations, set
-`MEDOL_JOURNEY_REVIEW_MODE=proxy` and configure the workspace reviewer allowlist in
-`MEDOL_JOURNEY_REVIEWERS`, a JSON object mapping workspace IDs to authenticated subject IDs.
-The authenticating reverse proxy must strip both incoming review headers and supply
-`X-Medol-Review-Subject` from the authenticated session and
-`X-Medol-Review-Proxy-Secret` from a shared server secret of at least 32 bytes
-(`MEDOL_JOURNEY_PROXY_SECRET`). Keep MEDOL behind that proxy. These settings govern
-approving a saved revision. Deployments still control their own execution permissions.
-Workspace archives retain review history. Exporting a locally approved or imported case
-from a shared workspace requires a fresh review by an authorized reviewer.
-
-Use **Export** on an approved case to preselect that case version. In **Export journey cases**,
-select the saved model version and check
-the case and parameter set versions to deliver. Download `journey-cases.json` and,
-when the consuming project needs it, the matching `codegen-model.json`. The application
-project pairs the exports using their model source SHA-256 and compiles the selected
-cases against its own interface contracts. The export view shows the selected source
-fingerprint so the consuming project can confirm it. Commands on repeated deployments
-can select a logical participant in the step details. If a historical snapshot fails validation, use
-**Save current model as a new version** once the workspace model passes validation.
-Existing approvals remain associated with their original snapshot. Move the draft to
-the new snapshot and review it again to export the updated case.
+Review the new draft against current interfaces. The original archive retains
+all parameter sets, preparation definitions and unsent drafts. To recover an
+edited document, extract `.documents[0].markdown` with `jq -r` to a new
+manual file outside generated directories. Do not trust imported approvals
+without checking their provenance.
 
 ## Project Structure
 
@@ -361,49 +323,12 @@ MEDOL_DB_PATH=./data/medol.sqlite
 
 `EVENT_MODELING_DB_PATH` and `AGENT_CHAT_DB_PATH` remain supported for existing installations.
 
-Generated and edited Markdown documents use a separate SQLite database at
+Legacy document archives use a separate SQLite database at
 `data/medol-documents.sqlite`. Override it independently with:
 
 ```bash
 MEDOL_DOCUMENT_DB_PATH=./data/medol-documents.sqlite
 ```
-
-Choose a document generation action from the toolbar to save and open the result in the
-Documents preview. The document workspace supports Markdown editing, live rendered preview,
-explicit save, Markdown/Word download, deletion, and reopening documents associated with the active modeling
-workspace. Generated sections retain stable MEDOL source references. The Explorer shows a
-document-location action for referenced domains, contexts, concepts, and slices;
-document sections can navigate back to the corresponding MEDOL element. A source hash also marks
-whether a document still represents the current MEDOL content or needs regeneration. The Markdown
-editor and rendered preview scroll together in both directions. Regenerating the same document kind
-and language updates the existing document section by section: unchanged generated sections are
-refreshed, new and removed MEDOL sections are reconciled, and manually edited sections are preserved
-for review. Generated Markdown includes an editable change-log section after the title so document
-history remains part of the mergeable source document.
-
-Word export uses Pandoc on the server/runtime that runs the TanStack Start API. Local development
-therefore needs `pandoc` on the PATH; a deployed server or Docker image should install it in the
-runtime image. The export API accepts a `profileId` while the saved document remains Markdown for
-editing and incremental section merge. Supported profiles are:
-
-- `default`: lightweight Pandoc DOCX export with MEDOL section markers removed from the temporary
-  export input.
-- `zh-formal`: Chinese formal DOCX export using
-  `templates/docx/zh-formal.reference.docx`, with generated cover/TOC front matter, change-log
-  rows reused from the Markdown source, page header and footer/page-number styles from the reference
-  document, body page numbering restarted from 1, Mermaid image rendering, and marker cleanup.
-
-Regenerate the sample Chinese reference document with:
-
-```bash
-python3 scripts/create-docx-reference.py templates/docx/zh-formal.reference.docx
-```
-
-The `zh-formal` post-processing step unpacks and repacks DOCX files, so it also needs `zip` and
-`unzip` on the PATH. Mermaid blocks are rendered through `MERMAID_CLI_PATH` when set, otherwise
-through `mmdc` if available; without Mermaid CLI, the exporter still renders the simple `flowchart
-LR` diagrams emitted by the current process-document generator as embedded SVG images. If Pandoc is
-unavailable, the export API returns a clear error while Markdown export continues to work.
 
 The editor depends on the `ModelingWorkspaceClient` interface rather than TanStack Start directly. To move workspace management to another backend later, implement the same API contract and set:
 
@@ -537,7 +462,7 @@ The model translation workflow builds a reusable terminology catalog from the re
 
 The web toolkit processes one unit per request and stores completed entries immediately, so a large model can resume from the last saved translation if a provider warning or timeout happens. Each request includes a compact glossary of previously translated terms so later slices keep terminology consistent.
 
-After translation, the toolkit saves a `Model Translation Glossary` document in the Documents preview. The glossary is split by context and slice and includes MEDOL source references, so the explorer's document locator can jump from a model item to its translation table. Chinese PRD, software design, database design, process, test outline, installation manual, and user manual generation read the stored model translations first and use the same terminology instead of translating a whole generated document in one large model call.
+Use Download i18n to retrieve stored model translations. Legacy glossaries remain readable.
 
 ## Project documents
 
@@ -546,91 +471,6 @@ standard Markdown outputs. Set `generators.docs.kinds` to select a subset or
 omit it for the complete set. Refresh with `./medol export` and
 `./medol generate --target docs` after enabling the target. Generated files,
 section references and use-case snapshots belong to the business project.
-The commands below are retained for legacy exports and optional AI review.
-
-## Generate PRD Markdown (legacy)
-
-```bash
-npm run prd:generate -- examples/federation.medol
-```
-
-To save it:
-
-```bash
-npm run prd:generate -- examples/federation.medol > prd.md
-```
-
-To inspect the MEDOL-to-PRD source map:
-
-```bash
-npm run prd:generate -- examples/federation.medol --trace
-```
-
-The PRD generator emits stable Markdown section markers and a trace JSON shape so generated sections can be mapped back to source MEDOL nodes.
-Use `--json` to inspect the structured PRD, including `useCases`. Each use case has a stable ID and sourced actor, trigger, inputs with origin, business rules, main steps, outcomes, and modeled exception flows. Missing business preconditions or branch conditions appear as open questions; the generator does not invent them. This structured layer can be reviewed before drafting delivery-specific requirements documents.
-
-For downstream document pipelines, export only the traceable use-case snapshot to a file:
-
-```bash
-npm run prd:generate -- examples/fl/federation-learning.medol --use-cases --out=../federation-learning/.medol/prd-use-cases.json
-```
-
-The snapshot includes a source hash. Consumers should reject it when the MEDOL source changes without regeneration. The document CLI also accepts `--out=<path>` for directly refreshing a translated Markdown source, for example `--kind=prd --language=zh-CN --translations=<codegen-model.json> --out=<prd.zh-CN.md>`.
-
-All nine document kinds support optional AI review through the same `AGENT_PROVIDER`, `OPENAI_*`, or `MINIMAX_*` settings used by the Medol server. The Documents toolbar requests it by default; the CLI uses it only with `--enhance-with-ai`:
-
-```bash
-npm run docs:generate -- examples/fl/federation-learning.medol --kind=software-design --language=zh-CN --enhance-with-ai --out=software-design.review.md
-```
-
-The model receives a bounded sample of generated content and source facts. Its evidence-linked suggestions are appended as a separate, unapproved review section; it does not rewrite requirements, tables, identifiers, diagrams, or the deterministic body. Missing provider configuration or a failed request leaves the original document intact. Human review is required before moving any suggestion into delivery text.
-The CLI loads the Medol project's `.env` only when `--enhance-with-ai` is specified; variables already present in the process environment take precedence.
-
-## Generate Design Documents (legacy)
-
-The documentation generator builds a deterministic documentation model from `EmModel`, then renders:
-
-- conventional PRD and functional requirements
-- comprehensive software design with summary design and detailed design
-- read-model-oriented database design, including fields, keys, query candidates, source events, and mappings
-- end-to-end business process documentation with Mermaid overviews
-- test outline material covering functional, integration, data, non-functional, regression, and acceptance scope
-- a standalone diagrams document with explicitly modeled cross-context user journeys, followed by actor-initiated journeys through modeled events, query views, and direct automations
-- installation manuals covering environment preparation, configuration, deployment order, smoke checks, rollback, and operations handover
-- user manuals covering roles, feature entry points, operation steps, input fields, data views, rules, and troubleshooting
-
-Generate one document:
-
-```bash
-npm run docs:generate -- examples/fl/federation-learning.medol --kind=database-design
-```
-
-Generate a Simplified Chinese document:
-
-```bash
-npm run docs:generate -- examples/fl/federation-learning.medol --kind=prd --language=zh-CN
-```
-
-Generate a test outline:
-
-```bash
-npm run docs:generate -- examples/fl/federation-learning.medol --kind=test-outline --language=zh-CN
-```
-
-Generate manuals:
-
-```bash
-npm run docs:generate -- examples/fl/federation-learning.medol --kind=installation-manual --language=zh-CN
-npm run docs:generate -- examples/fl/federation-learning.medol --kind=user-manual --language=zh-CN
-```
-
-Generate the diagrams document:
-
-```bash
-npm run docs:generate -- examples/fl/federation-learning.medol --kind=diagrams --language=zh-CN
-```
-
-For Chinese documentation, the CLI loads `model-translations.zh-CN.json` beside the MEDOL file when present. Use `--translations=/path/to/model-translations.zh-CN.json` to select another glossary. The web editor uses its saved Model Translation Glossary; rerun Translate model after adding journey stages or transitions so new diagram labels are translated.
 
 Declare the overall business journey in the domain model. Stages are named business activities owned by contexts; `from`/`to` declares their actual order, alternatives, and loops. The diagram does not infer a sequence from context declaration order or event links.
 
@@ -646,26 +486,6 @@ domain Example {
   }
 }
 ```
-
-Detailed journeys retain modeled action outcomes and independent prerequisites. The user journey summary remains a textual overview; the diagrams live in the standalone document so other diagram types can be added there later.
-
-Generate all document types:
-
-```bash
-npm run docs:generate -- examples/fl/federation-learning.medol --kind=all
-```
-
-For a Chinese SRS, SDD, DBDD and STD package with shared traceability, use the [GB/T 8567 documentation profile](docs/gbt-8567-documentation.md).
-
-Use `--json` to inspect the normalized documentation bundle together with the rendered Markdown. In the web toolkit, choose a document action and confirm it to save and open the result in Documents preview. For Simplified Chinese output in a workspace, run `Translate model` first; generated documents then read the stored model terminology before the deterministic document templates run. Identifiers remain traceable to their MEDOL source, and missing information is presented as notes or open questions rather than invented facts.
-
-The server endpoint is:
-
-```text
-POST /api/modeling/documents
-```
-
-It accepts `medol`, `kind`, optional `language` (`en` or `zh-CN`), and optional `enhanceWithAi`. The legacy request field `dsl` remains accepted for compatibility. Supported kinds are `prd`, `software-design`, `database-design`, `process`, `test-outline`, `installation-manual`, and `user-manual`. PRD output is organized as routine product and delivery material: product background, scope, feature inventory, UI entry points, input constraints, business outcomes, acceptance matrix, delivery checklist, and open questions. Software design output is organized into summary design and detailed design, including module boundaries, workflow details, data design, interfaces, quality attributes, and implementation gaps.
 
 ## MEDOL Example
 
@@ -907,7 +727,7 @@ If `deploy` is omitted, the imported built-in is generated as its own deployment
 
 ## Semantic Validation
 
-MEDOL validates the parsed model before preview, documentation, or code generation. Diagnostics cover:
+MEDOL validates the parsed model before preview and model export. Diagnostics cover:
 
 - duplicate domains, contexts, types, concepts, slices, states, tags, elements, fields, scenarios, and assignments
 - unknown field types, unknown value-type base types, cyclic scalar or structured value definitions, invalid enum examples, and incompatible `oneOf` literals

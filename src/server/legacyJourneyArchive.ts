@@ -3,13 +3,13 @@ import { z } from 'zod';
 import {
   caseKey, setKey, journeyBodySchema, journeyDraftSchema, journeyId, journeyParameterSetInput, matchesJourneyScalar, preparationCatalogSchema,
   type ApprovedJourney, type JourneyDraft, type JourneyHistory, type JourneyModel,
-  type JourneyParameterSet, type JourneyReviewSource, type SavedJourneyDraft
-} from '../contracts/journeyAcceptance';
+  type JourneyParameterSet, type SavedJourneyDraft
+} from './legacyJourneySchema';
 import { database } from './database';
-import { buildJourneyCatalog, validateJourneyDraft } from './journeyModelValidation';
-import { createModelingWorkspaceVersion, readModelingWorkspace, readModelingWorkspaceVersion } from './modelingWorkspaceRepository';
 
-database.exec(`
+import { project } from './projectWorkspace';
+
+if (!project) database.exec(`
   CREATE TABLE IF NOT EXISTS journey_preparation_catalogs (
     workspace_id TEXT PRIMARY KEY REFERENCES modeling_workspaces(id) ON DELETE CASCADE,
     payload TEXT NOT NULL
@@ -113,45 +113,8 @@ export function restoreJourneyArchive(
   }
 }
 
-function snapshot(workspaceId: string, versionId: string) {
-  const version = readModelingWorkspaceVersion(workspaceId, versionId);
-  if (!version) throw new Error('Choose a saved version of this workspace.');
-  return {
-    dsl: version.dsl,
-    model: { workspaceId, versionId, sourceSha256: createHash('sha256').update(version.dsl).digest('hex') }
-  };
-}
-
-export function journeyCatalogForVersion(workspaceId: string, versionId: string) {
-  const { dsl, model } = snapshot(workspaceId, versionId);
-  return { model, catalog: buildJourneyCatalog(dsl) };
-}
-
-export function saveCurrentJourneyModelVersion(workspaceId: string) {
-  const workspace = readModelingWorkspace(workspaceId);
-  if (!workspace) throw new Error('Choose a modeling workspace.');
-  buildJourneyCatalog(workspace.dsl);
-  return database.transaction(() => {
-    const current = readModelingWorkspace(workspaceId);
-    if (!current || current.dsl !== workspace.dsl) {
-      throw new Error('The current model changed. Try saving the version again.');
-    }
-    if (current.headVersionId) {
-      const version = readModelingWorkspaceVersion(workspaceId, current.headVersionId);
-      if (version?.dsl === current.dsl) return version;
-    }
-    return createModelingWorkspaceVersion(workspaceId, { message: 'Saved for journey acceptance' })!.version;
-  }).immediate();
-}
-
 function parsePayload<T>(row: unknown): T {
   return JSON.parse((row as { payload: string }).payload) as T;
-}
-
-function readDraft(workspaceId: string, caseId: string) {
-  const row = database.prepare('SELECT payload FROM journey_drafts WHERE workspace_id = ? AND case_id = ?')
-    .get(workspaceId, caseId);
-  return row ? parsePayload<SavedJourneyDraft>(row) : undefined;
 }
 
 function persistDraft(workspaceId: string, draft: SavedJourneyDraft) {
@@ -162,7 +125,7 @@ function persistDraft(workspaceId: string, draft: SavedJourneyDraft) {
   return draft;
 }
 
-export function saveJourneyPreparationCatalog(workspaceId: string, input: unknown) {
+function saveJourneyPreparationCatalog(workspaceId: string, input: unknown) {
   const catalog = preparationCatalogSchema.parse(input);
   database.prepare(`INSERT INTO journey_preparation_catalogs (workspace_id, payload) VALUES (?, ?)
     ON CONFLICT (workspace_id) DO UPDATE SET payload = excluded.payload`).run(workspaceId, JSON.stringify(catalog));
@@ -182,78 +145,6 @@ export function listJourneyRecords(workspaceId: string) {
   };
 }
 
-export function saveJourneyDraft(workspaceId: string, input: unknown) {
-  const draft = journeyDraftSchema.parse(input);
-  snapshot(workspaceId, draft.versionId);
-  return database.transaction(() => {
-    const current = readDraft(workspaceId, draft.id);
-    if ((current ? current.revision : 0) !== draft.revision) {
-      throw new Error('This draft changed in another session. Reload before editing it again.');
-    }
-    return persistDraft(workspaceId, { ...draft, revision: draft.revision + 1, submitted: false });
-  }).immediate();
-}
-
-export function reviewJourney(workspaceId: string, caseId: string, revision: number,
-  reviewer?: string, reviewSource: JourneyReviewSource = 'local'
-) {
-  journeyId.parse(caseId);
-  const initial = readDraft(workspaceId, caseId);
-  if (!initial || initial.revision !== revision) throw new Error('Reload the saved draft before review.');
-  if (reviewer !== undefined && (!reviewer.trim() || reviewer.trim().length > 160)) {
-    throw new Error('Enter a reviewer name of at most 160 characters.');
-  }
-  if (reviewer !== undefined && !initial.submitted) throw new Error('Submit this saved revision for review before approving it.');
-  const { model, catalog } = journeyCatalogForVersion(workspaceId, initial.versionId);
-  validateJourneyDraft(initial, catalog);
-  return database.transaction(() => {
-    const current = readDraft(workspaceId, caseId);
-    if (!current || current.revision !== revision) throw new Error('The draft has changed. Reload before review.');
-    if (reviewer === undefined) {
-      const last = database.prepare(`SELECT payload FROM journey_approvals WHERE workspace_id = ? AND case_id = ?
-        ORDER BY version DESC LIMIT 1`).get(workspaceId, caseId);
-      if (last) {
-        const { model: previous, reviewSource: previousSource, item: { id, version, approval, ...body } } = parsePayload<JourneyHistory>(last);
-        if ((reviewSource !== 'proxy' || previousSource === 'proxy') &&
-            previous.versionId === current.versionId && canonicalJson(body) === canonicalJson(current.body)) {
-          throw new Error('This case content is already approved for the selected model version.');
-        }
-      }
-      return persistDraft(workspaceId, { ...current, submitted: true, revision: revision + 1 });
-    }
-    if (!current.submitted) throw new Error('Submit this saved revision for review before approving it.');
-    const { version } = database.prepare(`SELECT COALESCE(MAX(version), 0) + 1 AS version
-      FROM journey_approvals WHERE workspace_id = ? AND case_id = ?`).get(workspaceId, caseId) as { version: number };
-    const item = { id: caseId, version, ...current.body };
-    const approved: JourneyHistory = {
-      model, preparation: current.preparation, reviewSource, item: { ...item, approval: { reviewer: reviewer.trim(), reviewedAt: new Date().toISOString(),
-        fingerprint: journeyFingerprint(model, item) } }
-    };
-    database.prepare('INSERT INTO journey_approvals VALUES (?, ?, ?, ?)')
-      .run(workspaceId, caseId, version, JSON.stringify(approved));
-    persistDraft(workspaceId, { ...current, submitted: false, revision: revision + 1 });
-    return approved;
-  }).immediate();
-}
-
-export function saveJourneyParameterSet(workspaceId: string, input: unknown) {
-  const set = journeyParameterSetInput.parse(input);
-  return database.transaction(() => {
-    const raw = database.prepare('SELECT payload FROM journey_approvals WHERE workspace_id = ? AND case_id = ? AND version = ?')
-      .get(workspaceId, set.caseId, set.caseVersion);
-    if (!raw) throw new Error('Choose an approved case version.');
-    const { item } = parsePayload<JourneyHistory>(raw);
-    validateParameterValues(item, set.values);
-    const { version } = database.prepare(`SELECT COALESCE(MAX(version), 0) + 1 AS version FROM journey_parameter_sets
-      WHERE workspace_id = ? AND case_id = ? AND case_version = ? AND set_id = ?`)
-      .get(workspaceId, set.caseId, set.caseVersion, set.id) as { version: number };
-    const saved = { ...set, version };
-    database.prepare('INSERT INTO journey_parameter_sets VALUES (?, ?, ?, ?, ?, ?)')
-      .run(workspaceId, set.caseId, set.caseVersion, set.id, version, JSON.stringify(saved));
-    return saved;
-  }).immediate();
-}
-
 export function validateParameterValues(item: ApprovedJourney, values: JourneyParameterSet['values']) {
   if (Object.keys(values).length !== Object.keys(item.parameters).length) throw new Error('Fill all declared parameters.');
   for (const [name, { type, minimum, maximum }] of Object.entries(item.parameters)) {
@@ -263,15 +154,4 @@ export function validateParameterValues(item: ApprovedJourney, values: JourneyPa
       throw new Error(`Invalid value for parameter ${name}.`);
     }
   }
-}
-
-export function exportJourneyCases(workspaceId: string, versionId: string, cases: string[], sets: string[], requireVerified = false) {
-  const { model } = journeyCatalogForVersion(workspaceId, versionId);
-  const records = listJourneyRecords(workspaceId);
-  const approved = records.history.filter(entry => entry.model.versionId === versionId && cases.includes(caseKey(entry.item))
-    && (!requireVerified || entry.reviewSource === 'proxy'));
-  if (!cases.length || approved.length !== cases.length) throw new Error('Select approved cases from the same model version.');
-  const selected = records.parameterSets.filter(set => cases.includes(`${set.caseId}@${set.caseVersion}`) && sets.includes(setKey(set)));
-  if (selected.length !== sets.length) throw new Error('Select parameter sets from the chosen case versions.');
-  return { schemaVersion: 1, model, cases: approved.map(entry => entry.item), parameterSets: selected };
 }

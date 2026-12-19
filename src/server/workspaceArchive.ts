@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { database } from './database';
 import { documentDatabase } from './documentDatabase';
-import { journeyArchiveSchema, listJourneyRecords, restoreJourneyArchive, validateJourneyArchive } from './journeyAcceptanceRepository';
+import { journeyArchiveSchema, listJourneyRecords, restoreJourneyArchive, validateJourneyArchive } from './legacyJourneyArchive';
 import { readModelingWorkspace } from './modelingWorkspaceRepository';
-import './modelingDocumentRepository';
+import './legacyDocumentArchive';
 import './modelTranslationRepository';
 
 export const archiveByteLimit = 64 * 1024 * 1024;

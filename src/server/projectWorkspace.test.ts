@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { projectWorkspace, ProjectConflict } from './projectWorkspace';
 import { projectTranslations } from '../features/model-i18n/projectTranslations';
-import { hashMedolSource } from '../features/documentation/documentReferences';
+import { hashMedolSource } from '../lib/sourceHash';
 
 test('project translations survive export and reject stale saves', t => {
   const dir = mkdtempSync(join(tmpdir(), 'medol-i18n-'));
@@ -104,12 +104,13 @@ test('project repository isolates both SQLite stores and blocks legacy mutations
     assert.equal(repository.removeModelingWorkspace('project'), false);
     assert.throws(() => repository.createModelingWorkspace({name: 'Other'}));
     assert.throws(() => repository.createModelingWorkspaceVersion('project', {}));
+    const {Route} = await import('./src/routes/api/modeling/workspace-archive.ts');
+    assert.equal((await Route.options.server.handlers.POST({})).status, 404);
+    for (const store of [database, documentDatabase]) {
+      assert.deepEqual(store.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'journey_%' OR name LIKE 'modeling_document%'").all(), []);
+    }
     for (const route of ['journeys', 'documents', 'document-export', 'document-records', 'document-records.$documentId']) {
-      const {Route} = await import('./src/routes/api/modeling/' + route + '.ts');
-      for (const handler of Object.values(Route.options.server.handlers)) {
-        const result = await handler({request: new Request('http://localhost/?workspaceId=project')});
-        assert.equal(result.status, 404, route);
-      }
+      await assert.rejects(import('./src/routes/api/modeling/' + route + '.ts'), {code: 'ERR_MODULE_NOT_FOUND'});
     }
   `], {env: {...process.env, MEDOL_PROJECT_ROOT: dir}});
 });

@@ -8,7 +8,7 @@ import type {
   ModelingWorkspaceSummary,
   UpdateModelingWorkspaceInput
 } from '../contracts/modelingWorkspace';
-import { hashMedolSource } from '../features/documentation/documentReferences';
+import { hashMedolSource } from '../lib/sourceHash';
 import { database } from './database';
 import { project } from './projectWorkspace';
 import { validateWorkspaceVersionInput } from './modelingWorkspaceVersionValidation';

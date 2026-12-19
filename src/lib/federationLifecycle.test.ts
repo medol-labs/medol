@@ -32,7 +32,7 @@ test('Federation failure outcomes have explicit states and remain command output
     assert.equal(eventSlice.stateChange?.to, state);
     assert.ok(command.dependencies.some((dependency) => dependency.id === event.id
       && dependency.direction === 'OUTBOUND' && dependency.elementType === 'EVENT'), commandName);
-    assert.ok(slice.specifications.some((specification) => specification.then.some((item) => item.id === event.id)), eventName);
+    assert.ok(slice.specifications.some((specification) => Array.isArray(specification.then) && specification.then.some((item) => item.id === event.id)), eventName);
   }
 });
 

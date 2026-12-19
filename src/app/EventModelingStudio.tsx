@@ -12,9 +12,6 @@ import { SemanticCanvas } from '../features/semantic-canvas/SemanticCanvas';
 import { GlobalSearchDialog } from '../features/model-search/GlobalSearchDialog';
 import { buildModelSearchIndex } from '../features/model-search/modelSearch';
 import { useModelingWorkspace } from '../features/workspace/useModelingWorkspace';
-import { DocumentWorkspace } from '../features/documentation/DocumentWorkspace';
-import { hashMedolSource } from '../features/documentation/documentReferences';
-import { useModelingDocuments } from '../features/documentation/useModelingDocuments';
 import { modelToCodegenModel } from '../lib/dslToConfig';
 import { parseMedol } from '../lib/dslParser';
 import { emModelToJson } from '../lib/emModelExport';
@@ -63,8 +60,7 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
     restoreVersion,
     acceptImportedWorkspace
   } = useModelingWorkspace(sampleDsl, previewOnly);
-  const [requestedPreview, setPreviewMode] = useState<PreviewMode>('canvas');
-  const previewMode = projectMode && requestedPreview === 'documents' ? 'canvas' : requestedPreview;
+  const [previewMode, setPreviewMode] = useState<PreviewMode>('canvas');
   const [canvasShowFields, setCanvasShowFields] = useState(true);
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
   const [explorerPanelOpen, setExplorerPanelOpen] = useState(false);
@@ -76,26 +72,12 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
   const [explorerPanelWidth, setExplorerPanelWidth] = useState(getInitialExplorerPanelWidth);
   const [dslEditorVersion, setDslEditorVersion] = useState(0);
   const [previewPatch, setPreviewPatch] = useState<AgentDslPatch | undefined>();
-  const [documentFocusSourceId, setDocumentFocusSourceId] = useState<string>();
-  const [documentFocusVersion, setDocumentFocusVersion] = useState(0);
-  const [documentNavigationMessage, setDocumentNavigationMessage] = useState<string>();
-  const [documentNavigationTone, setDocumentNavigationTone] = useState<'info' | 'warning'>('warning');
   // Hydrate the server layout first, then apply browser-only viewport dimensions.
   useEffect(() => {
     setLeftPanelWidth(getInitialLeftPanelWidth());
     setEditorPanelHeight(getInitialEditorPanelHeight());
   }, []);
   const debouncedDsl = useDebouncedValue(dsl, 800);
-  const {
-    documents,
-    activeDocument,
-    status: documentStatus,
-    error: documentError,
-    loadDocument,
-    createDocument,
-    saveDocument,
-    deleteDocument
-  } = useModelingDocuments(projectMode ? undefined : activeWorkspaceId);
   const {
     agentSliceStatuses,
     updateSliceAgentStatus
@@ -189,31 +171,19 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
   const overviewFlow = useMemo(() => toOverviewFlow(model), [model]);
   const modelSearchIndex = useMemo(() => buildModelSearchIndex(model), [model]);
   const emModelJson = useMemo(() => emModelToJson(model), [model]);
-  const medolSourceHash = useMemo(() => hashMedolSource(dsl), [dsl]);
-  const documentSourceRefs = useMemo(
-    () => new Set(documents.flatMap((document) => document.sourceRefs)),
-    [documents]
-  );
   const {
     toolbarAction,
     setToolbarAction,
     toolbarActionPending,
-    documentationLanguage,
-    setDocumentationLanguage,
+    modelLanguage,
+    setModelLanguage,
     modelTranslationMessage,
     runToolbarAction
   } = useToolbarActions({
-    projectMode,
     activeWorkspaceId,
     dsl,
     emModelJson,
-    medolSourceHash,
     flowNodes: flow.nodes,
-    createDocument,
-    onPreviewModeChange: setPreviewMode,
-    onDocumentFocusSourceIdChange: setDocumentFocusSourceId,
-    onDocumentNavigationMessageChange: setDocumentNavigationMessage,
-    onDocumentNavigationToneChange: setDocumentNavigationTone,
     onResetModel: () => {
       if (projectMode || previewOnly || !activeWorkspaceId) return;
       setPreviewPatch(undefined);
@@ -253,9 +223,6 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
 
   useEffect(() => {
     resetSelection();
-    setDocumentFocusSourceId(undefined);
-    setDocumentNavigationMessage(undefined);
-    setDocumentNavigationTone('warning');
   }, [activeWorkspaceId]);
 
   const selectWorkspace = (workspaceId: string) => {
@@ -273,34 +240,6 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
       onSelect={navigateToSearchItem}
     />
   );
-
-  const locateDocumentation = async (sourceIds: string[]) => {
-    const sourceId = sourceIds.find((candidate) =>
-      documents.some((document) => document.sourceRefs.includes(candidate))
-    );
-    if (!sourceId) {
-      setPreviewMode('documents');
-      setDocumentFocusSourceId(undefined);
-      setDocumentNavigationMessage(
-        documents.length
-          ? 'No linked section was found in the saved documents. Regenerate the document so it includes MEDOL references.'
-          : 'Generate a PRD, software design, database design, process document, test outline, user journey summary, installation manual, or user manual first. It will then be linked to this MEDOL item.'
-      );
-      setDocumentNavigationTone('warning');
-      return;
-    }
-    const document = documents.find((candidate) => candidate.sourceRefs.includes(sourceId));
-    if (!document) return;
-
-    setPreviewMode('documents');
-    setDocumentNavigationMessage(undefined);
-    setDocumentNavigationTone('warning');
-    setDocumentFocusSourceId(sourceId);
-    setDocumentFocusVersion((version) => version + 1);
-    if (activeDocument?.id !== document.id) {
-      await loadDocument(document.id);
-    }
-  };
 
   const openPreviewPage = () => {
     if (typeof window === 'undefined') return;
@@ -475,7 +414,6 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
                 activeConceptId={selectedConceptId}
                 activeSliceId={selectedSliceId}
                 sliceAgentStatuses={agentSliceStatuses}
-                documentSourceRefs={documentSourceRefs}
                 onSelectDomain={selectDomain}
                 onSelectBoard={selectCanvasDomain}
                 onSelectContext={selectContext}
@@ -483,7 +421,6 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
                 onSelectConcept={selectConcept}
                 onSelectSlice={selectSlice}
                 onChangeSliceAgentStatus={updateSliceAgentStatus}
-                onLocateDocumentation={projectMode ? undefined : locateDocumentation}
                 onCollapse={() => setExplorerPanelOpen(false)}
               />
               <div
@@ -603,7 +540,6 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
                     activeConceptId={selectedConceptId}
                     activeSliceId={selectedSliceId}
                     sliceAgentStatuses={agentSliceStatuses}
-                    documentSourceRefs={documentSourceRefs}
                     onSelectDomain={selectDomain}
                     onSelectBoard={selectCanvasDomain}
                     onSelectContext={selectContext}
@@ -611,7 +547,6 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
                     onSelectConcept={selectConcept}
                     onSelectSlice={selectSlice}
                     onChangeSliceAgentStatus={updateSliceAgentStatus}
-                    onLocateDocumentation={projectMode ? undefined : locateDocumentation}
                     onCollapse={() => setExplorerPanelOpen(false)}
                   />
                   <div
@@ -721,7 +656,6 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
         style={{ gridColumn: resolvedPreviewGridColumn, gridRow: 1 }}
       >
         <PreviewToolbar
-          projectMode={projectMode}
           allowReset={!projectMode && !!activeWorkspaceId && !previewOnly}
           previewOnly={previewOnly}
           eyebrow={displayContext?.name ?? activeDomain?.name ?? canvasBoard?.name ?? 'Event Modeling'}
@@ -729,12 +663,12 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
           previewMode={previewMode}
           toolbarAction={toolbarAction}
           toolbarActionPending={toolbarActionPending}
-          documentationLanguage={documentationLanguage}
+          modelLanguage={modelLanguage}
           layoutDirection={layoutDirection}
           onSearch={() => setSearchOpen(true)}
           onPreviewModeChange={setPreviewMode}
           onToolbarActionChange={setToolbarAction}
-          onDocumentationLanguageChange={setDocumentationLanguage}
+          onModelLanguageChange={setModelLanguage}
           onToggleLayoutDirection={() => setLayoutDirection((current) => current === 'ltr' ? 'rtl' : 'ltr')}
           onOpenPreviewPage={openPreviewPage}
           onOpenEditorPage={openEditorPage}
@@ -827,29 +761,8 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
             />
           ) : previewMode === 'global' ? (
             <GlobalMap nodes={overviewFlow.nodes} edges={overviewFlow.edges} onSelectGroup={selectOverviewGroup} />
-          ) : previewMode === 'layout' ? (
-            layoutPreview.model ? <LayoutPreview model={layoutPreview.model} /> : <p role="alert" className="analysis-empty">{layoutPreview.error}</p>
           ) : (
-            <DocumentWorkspace
-              documents={documents}
-              activeDocument={activeDocument}
-              status={documentStatus}
-              error={documentError}
-              navigationMessage={documentNavigationMessage}
-              navigationMessageTone={documentNavigationTone}
-              focusSourceId={documentFocusSourceId}
-              focusVersion={documentFocusVersion}
-              currentSourceHash={medolSourceHash}
-              onSelect={(documentId) => {
-                setDocumentFocusSourceId(undefined);
-                setDocumentNavigationMessage(undefined);
-                setDocumentNavigationTone('warning');
-                void loadDocument(documentId);
-              }}
-              onSave={saveDocument}
-              onDelete={deleteDocument}
-              onLocateSource={locateMedolSource}
-            />
+            layoutPreview.model ? <LayoutPreview model={layoutPreview.model} /> : <p role="alert" className="analysis-empty">{layoutPreview.error}</p>
           )}
         </div>
         <footer className="studio-status">
@@ -858,7 +771,6 @@ export function MedolStudio({ previewOnly = false, editorOnly = false }: MedolSt
           {previewMode === 'canvas' && <span>{localContextOnly ? 'local view' : canvasBoard?.kind === 'builtin' ? 'built-in capabilities' : 'domain canvas'}</span>}
           {previewMode === 'global' && <span>domain map</span>}
           {previewMode === 'layout' && <span>ui preview</span>}
-          {previewMode === 'documents' && <span>{activeDocument ? `${activeDocument.title} · ${documentStatus}` : 'documents'}</span>}
           {modelTranslationMessage && <span>{modelTranslationMessage}</span>}
           {contextDesignMode && <span>context focused</span>}
           {selectedSliceId && <span>slice focused</span>}

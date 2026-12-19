@@ -1,59 +1,37 @@
 import { getViewportForBounds, type Node } from '@xyflow/react';
 import { useState } from 'react';
-import type { CreateModelingDocumentInput, ModelingDocument } from '../contracts/modelingDocument';
-import { generateModelingDocument } from '../features/documentation/documentationClient';
 import {
   generateModelTranslations,
   readCodegenModelJson,
   resolveModelTranslations
 } from '../features/model-i18n/modelTranslationClient';
 import { exportFlowViewportToPng, exportFlowViewportToSvg } from '../lib/exportFlowImage';
-import type { DocumentationLanguage } from '../lib/generators/documentation';
+import type { ModelLanguage } from './studioTypes';
 import { getFlowBounds } from './flowBounds';
 import { resolveCodegenModelExport } from '../features/workspace/codegenExport';
 import {
-  documentationKindFromAction,
-  isDocumentationAction,
-  type PreviewMode,
   type ToolbarAction
 } from './studioTypes';
 
-type DocumentNavigationTone = 'info' | 'warning';
 
 interface UseToolbarActionsOptions {
-  projectMode: boolean;
   activeWorkspaceId?: string;
   dsl: string;
   emModelJson: string;
-  medolSourceHash: string;
   flowNodes: Node[];
-  createDocument: (
-    input: Omit<CreateModelingDocumentInput, 'workspaceId'>
-  ) => Promise<ModelingDocument>;
-  onPreviewModeChange: (mode: PreviewMode) => void;
-  onDocumentFocusSourceIdChange: (sourceId: string | undefined) => void;
-  onDocumentNavigationMessageChange: (message: string | undefined) => void;
-  onDocumentNavigationToneChange: (tone: DocumentNavigationTone) => void;
   onResetModel: () => void;
 }
 
 export const useToolbarActions = ({
-  projectMode,
   activeWorkspaceId,
   dsl,
   emModelJson,
-  medolSourceHash,
   flowNodes,
-  createDocument,
-  onPreviewModeChange,
-  onDocumentFocusSourceIdChange,
-  onDocumentNavigationMessageChange,
-  onDocumentNavigationToneChange,
   onResetModel
 }: UseToolbarActionsOptions) => {
   const [toolbarAction, setToolbarAction] = useState<ToolbarAction | ''>('');
   const [toolbarActionPending, setToolbarActionPending] = useState(false);
-  const [documentationLanguage, setDocumentationLanguage] = useState<DocumentationLanguage>('en');
+  const [modelLanguage, setModelLanguage] = useState<ModelLanguage>('en');
   const [modelTranslationMessage, setModelTranslationMessage] = useState<string>();
 
   const runToolbarAction = async () => {
@@ -69,10 +47,10 @@ export const useToolbarActions = ({
       } else if (toolbarAction === 'codegen-model') {
         const resolvedJson = await resolveCodegenModelExport({
           dsl,
-          locale: documentationLanguage,
+          locale: modelLanguage,
           workspaceId: activeWorkspaceId
         }, readCodegenModelJson, resolveModelTranslations);
-        downloadJson(getCodegenModelFilename(documentationLanguage), resolvedJson);
+        downloadJson(getCodegenModelFilename(modelLanguage), resolvedJson);
       } else if (toolbarAction === 'config') {
         const { medolToConfig } = await import('../lib/dslToConfig');
         downloadJson('config.json', JSON.stringify(medolToConfig(dsl), null, 2));
@@ -83,34 +61,8 @@ export const useToolbarActions = ({
         });
       } else if (toolbarAction === 'svg' && flowNodes.length > 0) {
         exportFlowViewportToSvg(getImageExportOptions(flowNodes, 'medol-model.svg'));
-      } else if (!projectMode && isDocumentationAction(toolbarAction)) {
-        const kind = documentationKindFromAction(toolbarAction);
-        const document = await generateModelingDocument({
-          dsl,
-          kind,
-          language: documentationLanguage,
-          enhanceWithAi: true,
-          workspaceId: activeWorkspaceId
-        });
-        if (document.warning) console.warn(document.warning);
-        const savedDocument = await createDocument({
-          title: document.title,
-          kind,
-          language: documentationLanguage,
-          markdown: document.markdown,
-          sourceHash: medolSourceHash
-        });
-        const merge = savedDocument.mergeSummary;
-        onDocumentNavigationMessageChange(merge
-          ? merge.created
-            ? `Created document with ${merge.added} generated sections.`
-            : `Incremental update: ${merge.updated} updated, ${merge.added} added, ${merge.removed} removed, ${merge.preserved} manually edited sections preserved.`
-          : undefined);
-        onDocumentNavigationToneChange(merge?.preserved ? 'warning' : 'info');
-        onDocumentFocusSourceIdChange(undefined);
-        onPreviewModeChange('documents');
       } else if (toolbarAction === 'model-translations') {
-        const locale = modelTranslationLocale(documentationLanguage);
+        const locale = modelTranslationLocale(modelLanguage);
         const result = await generateModelTranslations({
           dsl,
           locale,
@@ -127,25 +79,13 @@ export const useToolbarActions = ({
             );
           }
         });
-        if (!projectMode && result.markdown && activeWorkspaceId) {
-          await createDocument({
-            title: result.title ?? `Model translations ${result.locale}`,
-            kind: 'model-translations',
-            language: locale,
-            markdown: result.markdown,
-            sourceHash: medolSourceHash
-          });
-          onPreviewModeChange('documents');
-          onDocumentFocusSourceIdChange(undefined);
-          onDocumentNavigationToneChange('info');
-        }
         setModelTranslationMessage(
           result.warning
             ? result.warning
             : `Translations ${result.locale}: ${result.translated}/${result.total} stored`
         );
       } else if (toolbarAction === 'download-translations') {
-        const locale = modelTranslationLocale(documentationLanguage);
+        const locale = modelTranslationLocale(modelLanguage);
         const result = await resolveModelTranslations({
           dsl,
           locale,
@@ -175,8 +115,8 @@ export const useToolbarActions = ({
     toolbarAction,
     setToolbarAction,
     toolbarActionPending,
-    documentationLanguage,
-    setDocumentationLanguage,
+    modelLanguage,
+    setModelLanguage,
     modelTranslationMessage,
     runToolbarAction
   };
@@ -186,10 +126,10 @@ const isModelTranslationAction = (action: ToolbarAction): boolean => {
   return action === 'model-translations' || action === 'download-translations';
 };
 
-const modelTranslationLocale = (language: DocumentationLanguage): DocumentationLanguage =>
+const modelTranslationLocale = (language: ModelLanguage): ModelLanguage =>
   language === 'en' ? 'zh-CN' : language;
 
-const getCodegenModelFilename = (locale: DocumentationLanguage): string => {
+const getCodegenModelFilename = (locale: ModelLanguage): string => {
   return locale === 'en' ? 'codegen-model.json' : `codegen-model.${locale}.json`;
 };
 

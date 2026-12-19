@@ -13,7 +13,7 @@ test('document generation explicitly imports lifecycle, versioned templates and 
  assert.equal(model.transitions.find(t=>t.command?.name==='RetireDocumentTemplateVersion')?.from,'Published');
  assert(model.slices.some(s=>s.events.some(e=>e.name==='DocumentGenerationCompleted')));
  assert(!model.slices.flatMap(s=>s.events).flatMap(e=>e.fields).some(f=>f.name==='snapshotJson'));
- assert.throws(()=>configToDsl(model),/cannot restore document-generation/);
+ assert.throws(()=>configToDsl({documentGeneration: model.documentGeneration}),/cannot restore document-generation/);
 });
 test('ordinary contexts do not enable document runtime and tenant use fails closed',()=>{
  assert.equal(modelToCodegenModel(parseMedol('context DocumentGeneration {}')).documentGeneration,undefined);

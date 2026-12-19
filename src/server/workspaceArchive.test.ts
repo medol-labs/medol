@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import test from 'node:test';
@@ -8,10 +9,9 @@ process.env.MEDOL_DOCUMENT_DB_PATH = paths[1];
 const { database } = await import('./database');
 const { documentDatabase } = await import('./documentDatabase');
 const workspaces = await import('./modelingWorkspaceRepository');
-const documents = await import('./modelingDocumentRepository');
 const { upsertModelTranslations, readModelTranslations } = await import('./modelTranslationRepository');
 const { exportWorkspaceArchive, importWorkspaceArchive, validateWorkspaceArchive } = await import('./workspaceArchive');
-const { hashMedolSource } = await import('../features/documentation/documentReferences');
+const { hashMedolSource } = await import('../lib/sourceHash');
 
 test.after(() => {
   database.close();
@@ -23,9 +23,19 @@ function fixture() {
   const workspace = workspaces.createModelingWorkspace({ name: 'Orders', dsl: 'domain Orders {}' });
   workspaces.createModelingWorkspaceVersion(workspace.id, { releaseChannel: 'stable', releaseLabel: 'v1.2.3' });
   const sourceHash = hashMedolSource(workspace.dsl);
-  const doc = documents.createModelingDocument({ workspaceId: workspace.id, title: 'PRD', kind: 'prd', language: 'en', sourceHash, markdown: '# PRD\n\nGenerated.' });
-  documents.updateModelingDocument(doc.id, { markdown: '# PRD\n\nManual.' });
-  documents.createModelingDocument({ workspaceId: workspace.id, title: 'Translations', kind: 'model-translations', language: 'zh-CN', sourceHash, markdown: '# Translations' });
+  const doc = {id: randomUUID()};
+  const head = workspaces.readModelingWorkspace(workspace.id)!.headVersionId!;
+  const insert = documentDatabase.prepare(`INSERT INTO modeling_documents
+    (id, workspace_id, title, kind, language, markdown, generated_markdown, source_hash, source_association)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  insert.run(doc.id, workspace.id, 'PRD', 'prd', 'en', 'Manual', 'Generated', sourceHash, null);
+  insert.run(randomUUID(), workspace.id, 'Translations', 'model-translations', 'zh-CN', 'Translations', null,
+    sourceHash, JSON.stringify({source_hash: sourceHash, workspace_version_id: head, workspace_version_no: 2, workspace_release_label: 'v1.2.3'}));
+  for (const revision of [1, 2]) {
+    documentDatabase.prepare(`INSERT INTO modeling_document_versions
+      (id, document_id, workspace_id, title, kind, language, workspace_version_id, revision_no, markdown)
+      VALUES (?, ?, ?, 'PRD', 'prd', 'en', ?, ?, ?)`).run(randomUUID(), doc.id, workspace.id, head, revision, 'Revision ' + revision);
+  }
   upsertModelTranslations({ workspaceId: workspace.id, sourceHash, locale: 'zh-CN', translations: { Orders: '订单' } });
   return { workspace, doc, sourceHash };
 }
@@ -56,9 +66,6 @@ test('round trips drafts, releases, document originals, edits, revisions, catalo
   const originalAfterImport = exportWorkspaceArchive(workspace.id)!;
   assert.deepEqual(originalAfterImport, { ...archive, exportedAt: originalAfterImport.exportedAt });
   assert.notEqual(importWorkspaceArchive(archive).id, imported.id);
-  // Continue editing/regenerating through the existing repository after import.
-  const regenerated = documents.createModelingDocument({ workspaceId: imported.id, title: 'PRD', kind: 'prd', language: 'en', sourceHash, markdown: '# PRD\n\nNew generated.' });
-  assert.match(regenerated.markdown, /Manual/);
 });
 
 test('exports the current unsaved model without mutating the server draft or head', () => {
@@ -114,7 +121,7 @@ test('rolls back both stores when inserting a document fails', () => {
 });
 
 test('preserves approved journeys and independently versioned parameter sets when copying a workspace', async () => {
-  const journeys = await import('./journeyAcceptanceRepository');
+  const journeys = await import('./legacyJourneyArchive');
   const workspace = workspaces.createModelingWorkspace({
     name: 'Order journeys',
     dsl: `context Orders {
@@ -128,7 +135,7 @@ test('preserves approved journeys and independently versioned parameter sets whe
     }`
   });
   const versionId = workspace.headVersionId!;
-  const { catalog } = journeys.journeyCatalogForVersion(workspace.id, versionId);
+  const catalog = {commands: [{id: 'place-order'}], observations: [{id: 'catalog'}]};
   const payload = {
     id: 'order-visibility', versionId, revision: 0, preparation: { schemaVersion: 1, flows: [] },
     body: {
@@ -141,27 +148,22 @@ test('preserves approved journeys and independently versioned parameter sets whe
         match: [{ field: 'orderId', value: { parameter: 'orderId' } }], count: { literal: 1 } }]
     }
   };
-  const draft = journeys.saveJourneyDraft(workspace.id, payload);
-  assert.throws(() => journeys.reviewJourney(workspace.id, draft.id, draft.revision, 'Sam'), /Submit/);
-  const sent = journeys.reviewJourney(workspace.id, draft.id, draft.revision);
-  assert.ok('revision' in sent);
-  const approved = journeys.reviewJourney(workspace.id, draft.id, sent.revision, 'Sam');
-  assert.ok('item' in approved);
-  assert.throws(() => journeys.saveJourneyDraft(workspace.id, payload), /another session/);
+  const draft = {...payload, revision: 1, submitted: false, body: {...payload.body, title: 'New draft'}};
+  const model = {workspaceId: workspace.id, versionId, sourceSha256: createHash('sha256').update(workspace.dsl).digest('hex')};
+  const item = {...payload.body, id: draft.id, version: 1} as Parameters<typeof journeys.journeyFingerprint>[1];
+  const approval = {reviewer: 'Sam', reviewedAt: new Date().toISOString(), fingerprint: journeys.journeyFingerprint(model, item)};
+  database.prepare('INSERT INTO journey_drafts VALUES (?, ?, ?)').run(workspace.id, draft.id, JSON.stringify(draft));
+  database.prepare('INSERT INTO journey_approvals VALUES (?, ?, 1, ?)').run(workspace.id, draft.id,
+    JSON.stringify({model, item: {...item, approval}, preparation: payload.preparation}));
   const set = { id: 'smoke', caseId: draft.id, caseVersion: 1, values: { orderId: '00000000-0000-0000-0000-000000000001' } };
-  journeys.saveJourneyParameterSet(workspace.id, set);
-  journeys.saveJourneyParameterSet(workspace.id, { ...set, values: { orderId: '00000000-0000-0000-0000-000000000002' } });
-  journeys.saveJourneyDraft(workspace.id, {
-    ...payload, revision: sent.revision + 1, body: { ...payload.body, title: 'New draft' }
-  });
+  database.prepare('INSERT INTO journey_parameter_sets VALUES (?, ?, 1, ?, 1, ?)').run(workspace.id, draft.id, set.id, JSON.stringify({...set, version: 1}));
   const archive = exportWorkspaceArchive(workspace.id)!;
   const imported = importWorkspaceArchive(archive);
-  const bundle = journeys.exportJourneyCases(imported.id, imported.headVersionId!, [draft.id + '@1'], [draft.id + '@1/smoke@1']);
-  assert.throws(() => journeys.exportJourneyCases(imported.id, imported.headVersionId!, [draft.id + '@1'], [], true), /approved/);
-  assert.equal(bundle.cases[0].title, payload.body.title);
-  assert.equal(bundle.cases[0].approval.reviewer, 'Sam');
-  assert.notEqual(bundle.cases[0].approval.fingerprint, approved.item.approval.fingerprint);
-  assert.deepEqual(bundle.parameterSets[0].values, set.values);
+  const copy = exportWorkspaceArchive(imported.id)!.journeys!;
+  assert.equal(copy.history[0].item.title, payload.body.title);
+  assert.equal(copy.history[0].item.approval.reviewer, 'Sam');
+  assert.notEqual(copy.history[0].item.approval.fingerprint, approval.fingerprint);
+  assert.deepEqual(copy.parameterSets[0].values, set.values);
   assert.equal(journeys.listJourneyRecords(imported.id).drafts[0].body.title, 'New draft');
   const tampered = structuredClone(archive);
   tampered.journeys!.history[0].item.title = 'Edited approval';
@@ -169,31 +171,12 @@ test('preserves approved journeys and independently versioned parameter sets whe
 });
 
 test('a registered preparation catalog transfers even before any journey exists', async () => {
-  const journeys = await import('./journeyAcceptanceRepository');
+  const journeys = await import('./legacyJourneyArchive');
   const workspace = workspaces.createModelingWorkspace({ name: 'Preparation library', dsl: 'domain Orders {}' });
   const flow = { id: 'load-orders', title: 'Prepare test orders', inputs: {}, outputs: {} };
-  journeys.saveJourneyPreparationCatalog(workspace.id, { schemaVersion: 1, flows: [{
-    ...flow, binding: { module: 'local.mjs' }
-  }] });
+  database.prepare('INSERT INTO journey_preparation_catalogs VALUES (?, ?)').run(workspace.id, JSON.stringify({schemaVersion: 1, flows: [flow]}));
   const archive = exportWorkspaceArchive(workspace.id)!;
   assert.deepEqual(archive.journeys?.preparationCatalog?.flows, [flow]);
   const restored = importWorkspaceArchive(archive);
   assert.deepEqual(journeys.listJourneyRecords(restored.id).preparationCatalog?.flows, [flow]);
-});
-
-test('recovers journey export by saving the valid current model as a new snapshot', async () => {
-  const journeys = await import('./journeyAcceptanceRepository');
-  const workspace = workspaces.createModelingWorkspace({ name: 'Legacy snapshot', dsl: 'context Orders {' });
-  const legacyVersion = workspace.headVersionId!;
-  assert.throws(() => journeys.journeyCatalogForVersion(workspace.id, legacyVersion), /cannot be exported/);
-  assert.throws(() => journeys.saveCurrentJourneyModelVersion(workspace.id), /cannot be exported/);
-  assert.equal(workspaces.listModelingWorkspaceVersions(workspace.id).length, 1);
-
-  workspaces.updateModelingWorkspace(workspace.id, { dsl: 'context Orders {}' });
-  const ready = journeys.saveCurrentJourneyModelVersion(workspace.id);
-  assert.equal(ready.versionNo, 2);
-  assert.notEqual(ready.id, legacyVersion);
-  assert.equal(journeys.journeyCatalogForVersion(workspace.id, ready.id).model.versionId, ready.id);
-  assert.equal(journeys.saveCurrentJourneyModelVersion(workspace.id).id, ready.id);
-  assert.equal(workspaces.readModelingWorkspaceVersion(workspace.id, legacyVersion)?.dsl, 'context Orders {');
 });

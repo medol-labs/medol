@@ -12,7 +12,7 @@ test('business calendar exposes explicit lifecycle and complete versioned snapsh
  assert.equal(model.transitions.find(t=>t.command?.name==='ActivateBusinessCalendar')?.to,'Active');
  assert.equal(model.transitions.find(t=>t.command?.name==='SuspendBusinessCalendar')?.from,'Active');
  for(const event of model.slices.flatMap(s=>s.events)) assert(event.fields.some(f=>f.name==='dateOverridesJson'));
- assert.throws(()=>configToDsl(model),/cannot restore business-calendar/);
+ assert.throws(()=>configToDsl({businessCalendar: model.businessCalendar}),/cannot restore business-calendar/);
 });
 test('ordinary calendar context does not enable runtime and tenancy is explicitly rejected',()=>{
  assert.equal(modelToCodegenModel(parseMedol('context BusinessCalendar {}')).businessCalendar,undefined);

@@ -1,4 +1,4 @@
-import type { DocumentationKind } from '../lib/generators/documentation';
+export type ModelLanguage = 'en' | 'zh-CN';
 
 export type ToolbarAction =
   | 'em-model'
@@ -6,31 +6,11 @@ export type ToolbarAction =
   | 'config'
   | 'png'
   | 'svg'
-  | 'prd-ai'
-  | 'software-design-ai'
-  | 'database-design-ai'
-  | 'process-ai'
-  | 'test-outline-ai'
-  | 'user-journey-ai'
-  | 'diagrams-ai'
-  | 'installation-manual-ai'
-  | 'user-manual-ai'
   | 'model-translations'
   | 'download-translations'
   | 'reset';
 
-export type DocumentationToolbarAction =
-  | 'prd-ai'
-  | 'software-design-ai'
-  | 'database-design-ai'
-  | 'process-ai'
-  | 'test-outline-ai'
-  | 'user-journey-ai'
-  | 'diagrams-ai'
-  | 'installation-manual-ai'
-  | 'user-manual-ai';
-
-export type PreviewMode = 'analysis' | 'canvas' | 'global' | 'layout' | 'documents';
+export type PreviewMode = 'analysis' | 'canvas' | 'global' | 'layout';
 
 export interface MedolStudioProps {
   previewOnly?: boolean;
@@ -54,7 +34,7 @@ export interface PreviewSyncMessage {
 
 export const previewSyncChannelName = 'medol-preview-sync:v1';
 export const recentSearchStoragePrefix = 'medol:recent-search:v1';
-export const syncedPreviewModes = new Set<PreviewMode>(['analysis', 'canvas', 'global', 'layout', 'documents']);
+export const syncedPreviewModes = new Set<PreviewMode>(['analysis', 'canvas', 'global', 'layout']);
 
 export const getInitialLeftPanelWidth = () => {
   if (typeof window === 'undefined') return 820;
@@ -77,16 +57,4 @@ export const formatPersistenceStatus = (
   if (status === 'saving') return 'Saving';
   if (status === 'offline') return 'Offline';
   return 'Saved';
-};
-
-export const isDocumentationAction = (
-  action: ToolbarAction
-): action is DocumentationToolbarAction => {
-  return action.endsWith('-ai');
-};
-
-export const documentationKindFromAction = (
-  action: DocumentationToolbarAction
-): DocumentationKind => {
-  return action.slice(0, -3) as DocumentationKind;
 };

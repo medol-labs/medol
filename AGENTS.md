@@ -24,9 +24,7 @@ npm run test:agent            # src/features/agent-chat/dslOperationTools.test.t
 npm run test:search           # src/features/model-search/modelSearch.test.ts
 npm run test:canvas           # canvas scope + source provenance
 npm run test:reactions        # src/lib/reactionSemantics.test.ts
-npm run test:documentation    # src/features/documentation/documentationTranslation.test.ts
 npm run test:workspace        # src/server/modelingWorkspaceRepository.test.ts
-npm run test:documents        # src/server/modelingDocumentRepository.test.ts
 ```
 
 There is no aggregate `npm test` — pick the suite that covers the changed area and run all of them before opening a PR.
@@ -36,8 +34,6 @@ There is no aggregate `npm test` — pick the suite that covers the changed area
 - `npm run medol:to-config -- examples/<file>.medol` — emit `config.json` (legacy Martin format).
 - `npm run medol:to-model -- examples/<file>.medol` — emit `em-model.json` (semantic model for renderer/generators).
 - `npm run medol:to-codegen-model -- examples/<file>.medol` — emit the **CodegenModel** that `medol-codegen` consumes. This is the canonical input for the generation pipeline.
-- `npm run prd:generate -- examples/<file>.medol [--trace]` — emit PRD Markdown + optional source-map trace.
-- `npm run docs:generate -- examples/<file>.medol --kind=<prd|software-design|database-design|process|all> [--language=zh-CN] [--json]` — design docs.
 - `npm run config:to-medol -- <config.json>` — reverse direction (legacy import).
 
 ## Langium grammar
@@ -52,15 +48,13 @@ There is no aggregate `npm test` — pick the suite that covers the changed area
 - `OPENAI_API_KEY`, `OPENAI_MODEL` — for `AGENT_PROVIDER=openai` (default model `gpt-5.2`).
 - `MINIMAX_API_KEY`, `MINIMAX_MODEL`, `MINIMAX_BASE_URL` — for `AGENT_PROVIDER=minimax` (default `MiniMax-M3`).
 - `MEDOL_DB_PATH` (default `data/medol.sqlite`) — modeling workspace + agent chat SQLite.
-- `MEDOL_DOCUMENT_DB_PATH` (default `data/medol-documents.sqlite`) — generated/edited Markdown documents.
+- `MEDOL_DOCUMENT_DB_PATH` (default `data/medol-documents.sqlite`) — legacy workspace archive and glossary compatibility only.
 - `VITE_WORKSPACE_API_BASE_URL` — point the editor at a non-TanStack-Start workspace backend. API contract: `GET/POST /workspaces`, `GET/PUT/DELETE /workspaces/:id`, `GET /codegen-model?workspaceId=<id>`.
-- Word export requires `pandoc` on the PATH at runtime; Markdown export always works.
 
 ## REST endpoints (TanStack Start)
 
 - `GET /api/modeling/workspaces`, `POST /api/modeling/workspaces`, `GET/PUT/DELETE /api/modeling/workspaces/:id`
 - `GET /api/modeling/codegen-model?workspaceId=<id>&locale=<locale>` — the JSON that drives `medol-codegen`. Omit `workspaceId` to export the most recently updated workspace.
-- `POST /api/modeling/documents` — body `{ medol, kind, language?, enhanceWithAi? }`. Kinds: `prd`, `software-design`, `database-design`, `process`.
 - `GET /api/agent/history` — agent chat history mirror.
 
 ## Project layout
@@ -68,8 +62,8 @@ There is no aggregate `npm test` — pick the suite that covers the changed area
 - Business systems modeled with MEDOL follow `docs/system-project-layout.md`: generation inputs live under `.medol/`; backend/frontend applications, `operations/`, `scripts/`, `dictionary-init/`, and `docs/` are peer directories. Do not use scratch `generated/<target>` layouts as the default system structure. Use existing workspace output configuration rather than inventing another path registry.
 
 - `src/language/` — Langium grammar + generated AST/syntax files.
-- `src/lib/` — DSL parsers, semantic validator, type system, EmModel/CodegenModel exporters, generators (PRD, documentation).
-- `src/features/` — UI features: `agent-chat/`, `model-search/`, `documentation/`, etc.
+- `src/lib/` — DSL parsers, semantic validator, type system, EmModel/CodegenModel exporters. Documentation and Journey Acceptance belong to the code generator.
+- `src/features/` — UI features: `agent-chat/`, `model-search/`, `model-i18n/`, etc.
 - `src/server/` — TanStack Start API routes and SQLite repositories.
 - `src/components/`, `src/routes/` — React UI (TanStack Router/Start).
 - `examples/` — sample `.medol` files; `examples/federation.medol` and `examples/fl/federation-learning.medol` are the canonical cases.

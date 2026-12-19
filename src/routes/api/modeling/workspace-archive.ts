@@ -1,3 +1,4 @@
+import { project } from '../../../server/projectWorkspace';
 import { createFileRoute } from '@tanstack/react-router';
 import { archiveByteLimit, exportWorkspaceArchive, importWorkspaceArchive } from '../../../server/workspaceArchive';
 
@@ -5,6 +6,7 @@ export const Route = createFileRoute('/api/modeling/workspace-archive')({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        if (project) return new Response(null, {status: 404});
         try {
           const reader = request.body?.getReader();
           if (!reader) return Response.json({ error: 'Archive body is required.' }, { status: 400 });

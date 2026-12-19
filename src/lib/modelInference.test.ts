@@ -54,7 +54,10 @@ test('completion retains the frozen binding and separates attempt history from t
   for (const key of ['capabilityId', 'bindingId', 'revision', 'schemaDigest', 'modelVersion', 'requestId', 'inputDigest', 'callerScope', 'maxAttempts', 'supportsCancellation']) {
     assert(creation.events[0].fields.some(f => f.name === key));
     assert.deepEqual(completed.fields.find(f => f.name === key)?.source,
-      { kind: 'direct', from: ['InferenceTaskCreated.' + key] });
+      { kind: 'direct', from: ['InferenceTaskCreated.' + key], eventRefs: [{
+        id: creation.events[0].id, context: creation.context, name: 'InferenceTaskCreated',
+        path: 'InferenceTaskCreated.' + key, members: [key]
+      }] });
   }
   const projections = slices.flatMap(s => s.readmodels);
   const fields = (name: string) => projections.find(r => r.name === name)!.fields;
@@ -271,7 +274,10 @@ test('service class is server assigned, frozen across attempts and independent o
   const field = (name: string) => events.find(e => e.name === name)?.fields.find(f => f.name === 'serviceClass');
   assert(field('InferenceTaskCreated')?.portOutput);
   for (const name of ['InferenceAttemptStarted', 'InferenceRetryStarted', 'InferenceDispatchQueued', 'InferenceCompleted']) {
-    assert.deepEqual(field(name)?.source, {kind: 'direct', from: ['InferenceTaskCreated.serviceClass']});
+    assert.deepEqual(field(name)?.source, {kind: 'direct', from: ['InferenceTaskCreated.serviceClass'], eventRefs: [{
+      id: events.find(e => e.name === 'InferenceTaskCreated')!.id, context: 'ModelInference',
+      name: 'InferenceTaskCreated', path: 'InferenceTaskCreated.serviceClass', members: ['serviceClass']
+    }]});
   }
   for (const name of ['InferenceTaskList', 'InferenceTaskDetail', 'InferenceAttemptHistory', 'InferenceObservationCatalog', 'InferenceResult']) {
     assert(slices.flatMap(s => s.readmodels).find(v => v.name === name)?.fields.some(f =>

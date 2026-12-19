@@ -2,10 +2,7 @@ import {
   parseModelTranslationMarkdown,
   type ModelTranslations
 } from '../features/model-i18n/modelTranslation';
-import {
-  listModelingDocuments,
-  readModelingDocument
-} from './modelingDocumentRepository';
+import { legacyGlossaries } from './legacyDocumentArchive';
 import {
   listModelTranslationLocales,
   readModelTranslations,
@@ -17,8 +14,7 @@ import {
 export const listResolvedModelTranslationLocales = (workspaceId: string): string[] =>
   [...new Set([
     ...listModelTranslationLocales(workspaceId),
-    ...listModelingDocuments(workspaceId)
-      .filter(document => document.kind === 'model-translations')
+    ...legacyGlossaries(workspaceId)
       .map(document => document.language)
   ])].sort();
 
@@ -89,15 +85,13 @@ export const readResolvedModelTranslations = (
 
 const readModelTranslationDocuments = (scope: TranslationScope): ModelTranslations => {
   if (!scope.workspaceId) return {};
-  const documents = listModelingDocuments(scope.workspaceId)
-    .filter((document) => document.kind === 'model-translations')
+  const documents = legacyGlossaries(scope.workspaceId)
     .filter((document) => document.language === scope.locale)
     .sort((left, right) => documentRank(left.sourceHash, scope.sourceHash) - documentRank(right.sourceHash, scope.sourceHash)
       || left.updatedAt.localeCompare(right.updatedAt));
 
   const translations: ModelTranslations = {};
-  for (const summary of documents) {
-    const document = readModelingDocument(summary.id);
+  for (const document of documents) {
     if (!document?.markdown) continue;
     Object.assign(translations, parseModelTranslationMarkdown(document.markdown));
   }

@@ -68,43 +68,6 @@ export type JourneyReviewSource = 'local' | 'proxy' | 'archive';
 export type JourneyHistory = { model: JourneyModel; item: ApprovedJourney; preparation: JourneyDraft['preparation'];
   reviewSource?: JourneyReviewSource };
 export type SavedJourneyDraft = JourneyDraft & { submitted: boolean };
-
-export type JourneyValue = {
-  type?: string;
-  nullable?: boolean;
-  minimum?: number;
-  maximum?: number;
-  options?: JourneyScalar[];
-  fields?: Record<string, JourneyValue>;
-  items?: JourneyValue;
-};
-export type JourneyField = { name: string; value: JourneyValue; required?: boolean; filter?: boolean; key?: boolean };
-export type JourneyOperation = {
-  id: string; label: string; fields: JourneyField[]; output?: JourneyValue; relatedObservations?: string[];
-};
-export type JourneyCatalog = { commands: JourneyOperation[]; observations: JourneyOperation[] };
-
-export function preparationOutput(flow: JourneyFlow): JourneyValue {
-  return { fields: Object.fromEntries(Object.entries(flow.outputs).map(([name, field]) =>
-    [name, 'items' in field ? { items: { fields: field.items } } : field])) };
-}
-
-export function resolveJourneyPath(source: JourneyValue | undefined, path: string[]): JourneyValue | undefined {
-  return path.reduce<JourneyValue | undefined>((value, part) => value?.fields && Object.hasOwn(value.fields, part)
-    ? value.fields[part] : undefined, source);
-}
-
-export function journeyRowOutput(row: JourneyRow, catalog: JourneyCatalog, flows: JourneyFlow[]): JourneyValue | undefined {
-  if (row.kind === 'prepare') {
-    const flow = flows.find(candidate => candidate.id === row.flow);
-    return flow && preparationOutput(flow);
-  }
-  if (row.kind === 'command') return catalog.commands.find(op => op.id === row.elementId)?.output;
-  if (row.kind === 'observe' && 'literal' in row.count && row.count.literal === 1) {
-    return catalog.observations.find(op => op.id === row.elementId)?.output;
-  }
-}
-
 export function matchesJourneyScalar(value: JourneyScalar, type?: string): boolean {
   switch (type) {
     case 'String': return typeof value === 'string';

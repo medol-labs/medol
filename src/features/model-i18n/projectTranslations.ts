@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { resolve } from 'node:path';
 import type { CodegenModel } from '../../lib/codegenModel';
 import { buildModelTranslationCatalog, type ModelTranslations } from './modelTranslation';
-import { hashMedolSource } from '../documentation/documentReferences';
+import { hashMedolSource } from '../../lib/sourceHash';
 
 interface Bundle {
   translations: Record<string, ModelTranslations>;

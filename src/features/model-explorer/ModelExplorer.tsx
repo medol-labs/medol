@@ -1,4 +1,3 @@
-import { FileSearch } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { OverflowText } from '../../components/ui/overflow-text';
 import { agentSliceStatusValues, type AgentSliceStatus } from '../../contracts/agentSliceStatus';
@@ -14,7 +13,6 @@ interface ModelExplorerProps {
   activeConceptId?: string;
   activeSliceId?: string;
   sliceAgentStatuses?: Record<string, AgentSliceStatus>;
-  documentSourceRefs: ReadonlySet<string>;
   onSelectDomain: (domain: EmDomain) => void;
   onSelectBoard: (boardId: string) => void;
   onSelectContext: (context: EmContext) => void;
@@ -27,7 +25,6 @@ interface ModelExplorerProps {
     slice: EmSlice,
     status: AgentSliceStatus
   ) => void;
-  onLocateDocumentation?: (sourceIds: string[]) => void;
   onCollapse?: () => void;
 }
 
@@ -39,7 +36,6 @@ export function ModelExplorer({
   activeConceptId,
   activeSliceId,
   sliceAgentStatuses = {},
-  documentSourceRefs,
   onSelectDomain,
   onSelectBoard,
   onSelectContext,
@@ -47,7 +43,6 @@ export function ModelExplorer({
   onSelectConcept,
   onSelectSlice,
   onChangeSliceAgentStatus,
-  onLocateDocumentation,
   onCollapse
 }: ModelExplorerProps) {
   const domains = useMemo(() => canvasBoards(model), [model]);
@@ -145,10 +140,6 @@ export function ModelExplorer({
       <div className="explorer-tree" ref={treeRef}>
         {domains.map((domain) => {
           const domainCollapsed = collapsed.has(domain.id);
-          const domainSourceIds = [
-            domain.id,
-            ...domain.contexts.flatMap(contextSourceIds)
-          ];
           return (
             <section key={domain.id} className="explorer-domain">
               <div className="explorer-row">
@@ -173,17 +164,12 @@ export function ModelExplorer({
                   <span>{domain.contexts.length} contexts</span>
                   <OverflowText as="strong" text={domain.name} />
                 </button>
-                <DocumentationLocator
-                  sourceIds={domainSourceIds}
-                  availableRefs={documentSourceRefs}
-                  onLocate={onLocateDocumentation}
-                />
+
               </div>
               {!domainCollapsed && (
                 <div className="explorer-contexts">
                   {domain.contexts.map((context) => {
                     const contextCollapsed = collapsed.has(context.id);
-                    const sourceIds = contextSourceIds(context);
                     return (
                       <section key={context.id} className="explorer-context">
                         <div className="explorer-row">
@@ -204,11 +190,7 @@ export function ModelExplorer({
                             <span>{isBuiltinDefinition(context) ? 'Built-in / Read only' : hasBuiltinSource(context) ? 'Extended built-in' : 'Context'}</span>
                             <OverflowText as="strong" text={context.name} />
                           </button>
-                          <DocumentationLocator
-                            sourceIds={sourceIds}
-                            availableRefs={documentSourceRefs}
-                            onLocate={onLocateDocumentation}
-                          />
+
                         </div>
                         {!contextCollapsed && (
                           <div className="explorer-aggregates">
@@ -217,10 +199,6 @@ export function ModelExplorer({
                             )}
                             {context.aggregates.map((aggregate) => {
                               const aggregateCollapsed = collapsed.has(aggregate.id);
-                              const aggregateSourceIds = [
-                                aggregate.id,
-                                ...aggregate.slices.map((slice) => slice.id)
-                              ];
                               return (
                                 <div key={aggregate.id} className="explorer-aggregate">
                                   <div className="explorer-row">
@@ -241,11 +219,7 @@ export function ModelExplorer({
                     <span>{aggregate.slices.length} slices</span>
                     <OverflowText as="strong" text={aggregate.name} />
                   </button>
-                                    <DocumentationLocator
-                                      sourceIds={aggregateSourceIds}
-                                      availableRefs={documentSourceRefs}
-                                      onLocate={onLocateDocumentation}
-                                    />
+
                                   </div>
                   {!aggregateCollapsed && aggregate.id === activeAggregateId && (
                     <div className="explorer-slices">
@@ -265,11 +239,7 @@ export function ModelExplorer({
                             value={sliceAgentStatuses[slice.id] ?? 'unplanned'}
                             onChange={(status) => onChangeSliceAgentStatus?.(context, aggregate, slice, status)}
                           />
-                          <DocumentationLocator
-                            sourceIds={[slice.id, aggregate.id, context.id]}
-                            availableRefs={documentSourceRefs}
-                            onLocate={onLocateDocumentation}
-                          />
+
                         </div>
                       ))}
                     </div>
@@ -299,17 +269,7 @@ export function ModelExplorer({
                                   value={sliceAgentStatuses[slice.id] ?? 'unplanned'}
                                   onChange={(status) => onChangeSliceAgentStatus?.(context, undefined, slice, status)}
                                 />
-                                <DocumentationLocator
-                                  sourceIds={[
-                                    slice.id,
-                                    ...context.concepts
-                                      .filter((concept) => concept.sliceIds.includes(slice.id))
-                                      .map((concept) => concept.id),
-                                    context.id
-                                  ]}
-                                  availableRefs={documentSourceRefs}
-                                  onLocate={onLocateDocumentation}
-                                />
+
                               </div>
                             ))}
                             {context.concepts.length > 0 && (
@@ -340,11 +300,7 @@ export function ModelExplorer({
                                       <span>Organizes {slices.length} slices · {concept.states.length} states</span>
                                         <OverflowText as="strong" text={concept.name} />
                                       </button>
-                                      <DocumentationLocator
-                                        sourceIds={[concept.id, ...concept.sliceIds]}
-                                        availableRefs={documentSourceRefs}
-                                        onLocate={onLocateDocumentation}
-                                      />
+
                                     </div>
                                   {!conceptCollapsed && concept.id === activeConceptId && (
                                     <div className="explorer-slices">
@@ -364,11 +320,7 @@ export function ModelExplorer({
                                             value={sliceAgentStatuses[slice.id] ?? 'unplanned'}
                                             onChange={(status) => onChangeSliceAgentStatus?.(context, undefined, slice, status)}
                                           />
-                                          <DocumentationLocator
-                                            sourceIds={[slice.id, concept.id, context.id]}
-                                            availableRefs={documentSourceRefs}
-                                            onLocate={onLocateDocumentation}
-                                          />
+
                                         </div>
                                       ))}
                                     </div>
@@ -390,16 +342,6 @@ export function ModelExplorer({
     </aside>
   );
 }
-
-const contextSourceIds = (context: EmContext): string[] => [
-  context.id,
-  ...context.aggregates.flatMap((aggregate) => [
-    aggregate.id,
-    ...aggregate.slices.map((slice) => slice.id)
-  ]),
-  ...context.slices.map((slice) => slice.id),
-  ...context.concepts.map((concept) => concept.id)
-];
 
 type ExplorerDomain = Pick<EmDomain, 'id' | 'name' | 'contexts'>;
 
@@ -449,31 +391,3 @@ const agentSliceStatusLabel = (status: AgentSliceStatus): string => {
   if (status === 'blocked') return 'Block';
   return 'Manual';
 };
-
-function DocumentationLocator({
-  sourceIds,
-  availableRefs,
-  onLocate
-}: {
-  sourceIds: string[];
-  availableRefs: ReadonlySet<string>;
-  onLocate?: (sourceIds: string[]) => void;
-}) {
-  if (!onLocate) return null;
-  const matchingSourceIds = sourceIds.filter((sourceId) => availableRefs.has(sourceId));
-  return (
-    <button
-      type="button"
-      className={`explorer-document-link ${matchingSourceIds.length ? 'has-reference' : 'has-no-reference'}`}
-      title={matchingSourceIds.length
-        ? 'Locate this model item in generated documents'
-        : 'No linked document section yet; open Documents for guidance'}
-      aria-label={matchingSourceIds.length
-        ? 'Locate in generated documents'
-        : 'Open document location guidance'}
-      onClick={() => onLocate(matchingSourceIds.length ? matchingSourceIds : sourceIds)}
-    >
-      <FileSearch aria-hidden="true" />
-    </button>
-  );
-}

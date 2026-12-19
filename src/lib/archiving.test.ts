@@ -33,7 +33,7 @@ test('archiving requires import and preserves source roundtrip; legacy reverse e
   const restoredSource = JSON.parse(JSON.stringify({medol: source})).medol;
   assert.equal(restoredSource, source);
   assert.deepEqual(modelToCodegenModel(parseMedol(restoredSource)), exported);
-  assert.throws(() => configToDsl(exported), /cannot restore archiving/);
+  assert.throws(() => configToDsl({archiving: exported.archiving}), /cannot restore archiving/);
 });
 test('archiving rejects tenancy independent of deployment and import order', () => {
   for (const text of [

@@ -1468,7 +1468,7 @@ test('loads built-in identity access management imports into the selected deploy
   assert.equal(codegen.domain, 'Demo');
   assert(codegen.contexts.some((context) => context.name === 'IdentityAccessManagement'));
   assert.deepEqual(
-    codegen.deployments.find((deployment) => deployment.name === 'Support')?.contexts.map((context) => context.name),
+    codegen.deployments?.find((deployment) => deployment.name === 'Support')?.contexts.map((context) => context.name),
     ['Support', 'IdentityAccessManagement']
   );
 });
@@ -1515,11 +1515,11 @@ test('loads one built-in identity access management context into multiple deploy
     1
   );
   assert.deepEqual(
-    codegen.deployments.find((deployment) => deployment.name === 'Support')?.contexts.map((context) => context.name),
+    codegen.deployments?.find((deployment) => deployment.name === 'Support')?.contexts.map((context) => context.name),
     ['Support', 'IdentityAccessManagement']
   );
   assert.deepEqual(
-    codegen.deployments.find((deployment) => deployment.name === 'RuntimeAgent')?.contexts.map((context) => context.name),
+    codegen.deployments?.find((deployment) => deployment.name === 'RuntimeAgent')?.contexts.map((context) => context.name),
     ['RuntimeAgent', 'IdentityAccessManagement']
   );
 });

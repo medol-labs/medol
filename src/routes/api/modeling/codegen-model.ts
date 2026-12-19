@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { hashMedolSource } from '../../../features/documentation/documentReferences';
+import { hashMedolSource } from '../../../lib/sourceHash';
 import {
   buildModelTranslationCatalog,
   normalizeModelTranslations,

@@ -74,6 +74,7 @@ import type {
   Command as AstCommand,
   Context as AstContext,
   Domain as AstDomain,
+  DefaultAccess as AstDefaultAccess,
   Deployment as AstDeployment,
   Concept as AstConcept,
   Event as AstEvent,
@@ -393,7 +394,7 @@ const mergeDeployments = (
   }
 };
 
-const appendUniqueDeploymentContexts = (target: string[], additions: string[]): void => {
+const appendUniqueDeploymentContexts = (target: AstDeployment['contexts'], additions: AstDeployment['contexts']): void => {
   const seen = new Set(target);
   for (const addition of additions) {
     if (seen.has(addition)) continue;
@@ -1294,7 +1295,7 @@ const parseEligibilityCondition = (
 const parseDerivedLookup = (field: AstField): EmDerivedLookup | undefined => {
   const inlineLookupKey = field.mapping && isFieldDerivation(field.mapping) ? field.mapping.lookupKey : undefined;
   if (inlineLookupKey) {
-    const source = field.mapping.sources?.[0];
+    const source = field.mapping?.sources?.[0];
     const sourceParts = source?.parts ?? [];
     const lookupKeys = formatLookupKeys(inlineLookupKey);
     return {
@@ -1457,7 +1458,7 @@ const formatLiteral = (value: Expression): string => {
 
 const literalValue = (value: Expression): string | number | boolean | null => {
   if (isStringLiteral(value) || isNumberLiteral(value)) return value.value;
-  if (isBooleanLiteral(value)) return value.value === true || value.value === 'true';
+  if (isBooleanLiteral(value)) return String(value.value) === 'true';
   if (isRefExpr(value)) return formatFieldSource(value.ref);
   return null;
 };

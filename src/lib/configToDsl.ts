@@ -762,6 +762,7 @@ const formatProjectionLookup = (
   if (lookup.targetField && lookup.targetField !== field.name) return undefined;
 
   const sourceField = lookup.sourceField || field.name;
+  if (!sourceField) return undefined;
   return {
     source: `${toDslId(lookup.cacheProjection, 'Projection')}.${formatSources([sourceField])}`,
     key: keys[0],
@@ -775,7 +776,7 @@ const formatInlineLookup = (
   lookup?: ConfigDerivedLookup
 ): string | undefined => {
   const keys = lookupKeys(lookup);
-  if (keys.length !== 1 || sources.length !== 1) return undefined;
+  if (!lookup || keys.length !== 1 || sources.length !== 1) return undefined;
   if (lookup.cacheProjection || lookup.cacheStrategy || lookup.missingValuePolicy) return undefined;
   if (lookup.targetField && lookup.targetField !== field.name) return undefined;
 

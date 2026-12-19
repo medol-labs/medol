@@ -12,7 +12,7 @@ test('reporting models version publication and private execution lifecycle',()=>
  assert.equal(model.transitions.find(t=>t.command?.name==='RetryReportExecution')?.to,'Requested');
  assert(model.slices.flatMap(s=>s.events).every(e=>!e.fields.some(f=>f.name==='parametersJson')));
  assert.equal(model.slices.flatMap(s=>s.readmodels).length,1);
- assert.throws(()=>configToDsl(model),/cannot restore reporting/);
+ assert.throws(()=>configToDsl({reporting: model.reporting}),/cannot restore reporting/);
 });
 test('reporting is explicit and fails closed for tenancy',()=>{
  assert.equal(modelToCodegenModel(parseMedol('context Reporting {}')).reporting,undefined);

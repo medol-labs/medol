@@ -1,4 +1,4 @@
-import { ClipboardCheck, GitCompare, RefreshCw, X } from 'lucide-react';
+import { GitCompare, RefreshCw, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
 import { modelingWorkspaceClient } from '../features/workspace/httpModelingWorkspaceClient';
@@ -25,7 +25,6 @@ export interface WorkspaceHeaderProps {
   onImported: (workspace: ModelingWorkspace) => Promise<void>;
   workspaces: ModelingWorkspaceSummary[];
   activeWorkspaceId?: string;
-  showJourneyLink?: boolean;
   activeWorkspace?: ModelingWorkspaceSummary;
   versions: ModelingWorkspaceVersionSummary[];
   persistenceStatus: WorkspacePersistenceStatus;
@@ -44,7 +43,6 @@ export function WorkspaceHeader({
   reloadProject,
   workspaces,
   activeWorkspaceId,
-  showJourneyLink = true,
   activeWorkspace,
   versions,
   persistenceStatus,
@@ -119,21 +117,9 @@ export function WorkspaceHeader({
               getDsl={getDsl}
               onImported={onImported}
             />
-            {showJourneyLink && <JourneyAcceptanceLink workspaceId={activeWorkspaceId} />}
           </>
         )}
       />
     </div>
-  );
-}
-
-export function JourneyAcceptanceLink({ workspaceId }: { workspaceId?: string }) {
-  if (!workspaceId) return null;
-  return (
-    <a className="workspace-journey-link" aria-label="Journey Acceptance" title="Journey Acceptance"
-      href={`/journey-acceptance?${new URLSearchParams({ workspaceId })}`}>
-      <ClipboardCheck size={15} aria-hidden="true" />
-      <span aria-hidden="true">Journeys</span>
-    </a>
   );
 }

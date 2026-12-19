@@ -1,6 +1,6 @@
 import { Search } from 'lucide-react';
 import { OverflowText } from '../components/ui/overflow-text';
-import type { DocumentationLanguage } from '../lib/generators/documentation';
+import type { ModelLanguage } from './studioTypes';
 import type { PreviewMode, ToolbarAction } from './studioTypes';
 
 const toolbarActionTitles: Record<ToolbarAction, string> = {
@@ -9,22 +9,12 @@ const toolbarActionTitles: Record<ToolbarAction, string> = {
   config: 'Export config',
   png: 'Export PNG',
   svg: 'Export SVG',
-  'prd-ai': 'Generate PRD',
-  'software-design-ai': 'Generate software design',
-  'database-design-ai': 'Generate database design',
-  'process-ai': 'Generate process document',
-  'test-outline-ai': 'Generate test outline',
-  'user-journey-ai': 'Generate user journey summary',
-  'diagrams-ai': 'Generate diagrams',
-  'installation-manual-ai': 'Generate installation manual',
-  'user-manual-ai': 'Generate user manual',
   'model-translations': 'Generate model translations',
   'download-translations': 'Download model translations',
   reset: 'Reset MEDOL'
 };
 
 interface PreviewToolbarProps {
-  projectMode?: boolean;
   previewOnly: boolean;
   allowReset?: boolean;
   eyebrow: string;
@@ -32,12 +22,12 @@ interface PreviewToolbarProps {
   previewMode: PreviewMode;
   toolbarAction: ToolbarAction | '';
   toolbarActionPending: boolean;
-  documentationLanguage: DocumentationLanguage;
+  modelLanguage: ModelLanguage;
   layoutDirection: 'ltr' | 'rtl';
   onSearch: () => void;
   onPreviewModeChange: (mode: PreviewMode) => void;
   onToolbarActionChange: (action: ToolbarAction | '') => void;
-  onDocumentationLanguageChange: (language: DocumentationLanguage) => void;
+  onModelLanguageChange: (language: ModelLanguage) => void;
   onToggleLayoutDirection: () => void;
   onOpenPreviewPage: () => void;
   onOpenEditorPage: () => void;
@@ -45,7 +35,6 @@ interface PreviewToolbarProps {
 }
 
 export function PreviewToolbar({
-  projectMode,
   previewOnly,
   allowReset,
   eyebrow,
@@ -53,12 +42,12 @@ export function PreviewToolbar({
   previewMode,
   toolbarAction,
   toolbarActionPending,
-  documentationLanguage,
+  modelLanguage,
   layoutDirection,
   onSearch,
   onPreviewModeChange,
   onToolbarActionChange,
-  onDocumentationLanguageChange,
+  onModelLanguageChange,
   onToggleLayoutDirection,
   onOpenPreviewPage,
   onOpenEditorPage,
@@ -90,7 +79,6 @@ export function PreviewToolbar({
             <option value="analysis">Business Analysis</option>
             <option value="canvas">Model Canvas</option>
             <option value="global">Domain Map</option>
-            {!projectMode && <option value="documents">Documents</option>}
             <option value="layout">Page Structure (Auxiliary)</option>
           </select>
         </div>
@@ -139,25 +127,14 @@ export function PreviewToolbar({
               <option value="config">Config JSON</option>
               <option value="png">Export PNG</option>
               <option value="svg">Export SVG</option>
-              {!projectMode && <optgroup label="Documents">
-              <option value="prd-ai">PRD</option>
-              <option value="software-design-ai">Software design</option>
-              <option value="database-design-ai">Database design</option>
-              <option value="process-ai">Process doc</option>
-              <option value="test-outline-ai">Test outline</option>
-              <option value="user-journey-ai">User journey</option>
-              <option value="diagrams-ai">Diagrams</option>
-              <option value="installation-manual-ai">Installation manual</option>
-              <option value="user-manual-ai">User manual</option>
-              </optgroup>}
               <option value="model-translations">Translate model</option>
               <option value="download-translations">Download i18n</option>
               {allowReset && <option value="reset">Reset MEDOL</option>}
             </select>
             <select
               className="toolbar-language-select"
-              value={documentationLanguage}
-              onChange={(event) => onDocumentationLanguageChange(event.target.value as DocumentationLanguage)}
+              value={modelLanguage}
+              onChange={(event) => onModelLanguageChange(event.target.value as ModelLanguage)}
               aria-label="Export language"
               title="Export language"
             >

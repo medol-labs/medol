@@ -8,7 +8,11 @@ process.env.MEDOL_DB_PATH = databasePath;
 process.env.MEDOL_DOCUMENT_DB_PATH = documentDatabasePath;
 
 const translationRepository = await import('./modelTranslationRepository');
-const documentRepository = await import('./modelingDocumentRepository');
+const { documentDatabase } = await import('./documentDatabase');
+function seedGlossary(row: {workspaceId: string; title: string; kind: string; language: string; markdown: string; sourceHash?: string}) {
+  documentDatabase.prepare(`INSERT INTO modeling_documents (id,workspace_id,title,kind,language,markdown,source_hash)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(row.workspaceId, row.workspaceId, row.title, row.kind, row.language, row.markdown, row.sourceHash ?? null);
+}
 const resolver = await import('./modelTranslationResolver');
 
 test.after(() => {
@@ -35,7 +39,7 @@ test('resolves final translations from edited model translation document before 
     provider: 'test',
     model: 'old-machine-translation'
   });
-  documentRepository.createModelingDocument({
+  seedGlossary({
     workspaceId: scope.workspaceId,
     title: '模型国际化术语表',
     kind: 'model-translations',
@@ -78,7 +82,7 @@ test('discovers translation locales across workspace revisions without mixing wo
   translationRepository.upsertModelTranslations({
     workspaceId: 'other', sourceHash: 'older', locale: 'fr-FR', translations: { 'Order Catalog': 'Catalogue' }
   });
-  documentRepository.createModelingDocument({
+  seedGlossary({
     workspaceId, title: 'English glossary', kind: 'model-translations', language: 'en', markdown: '# Glossary'
   });
   assert.deepEqual(resolver.listResolvedModelTranslationLocales(workspaceId), ['en', 'ja-JP', 'zh-CN']);

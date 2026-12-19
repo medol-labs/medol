@@ -13,7 +13,7 @@ test('organization and configuration imports have explicit runtime contracts and
  assert(model.slices.some(s=>s.commands.some(c=>c.name==='TransferPositionAssignment')));
  assert(model.slices.some(s=>s.events.some(e=>e.name==='PositionAssignmentTransferredIn')));
  assert(model.transitions.some(t=>t.command?.name==='DeactivateOrganizationUnit' && t.to==='Inactive'));
- assert.throws(()=>configToDsl(model),/cannot restore/);
+ assert.throws(()=>configToDsl({organizationManagement: model.organizationManagement}),/cannot restore/);
 });
 test('ordinary context names do not enable capabilities and unsafe tenant combinations fail closed',()=>{
  const plain=modelToCodegenModel(parseMedol('context OrganizationManagement {}\ncontext SystemConfiguration {}'));

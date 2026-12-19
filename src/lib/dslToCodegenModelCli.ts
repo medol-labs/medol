@@ -6,7 +6,7 @@ import { analyzeFieldLineage } from './fieldLineage';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { relative, resolve, sep } from 'node:path';
-import { hashMedolSource } from '../features/documentation/documentReferences';
+import { hashMedolSource } from '../lib/sourceHash';
 import { buildModelTranslationCatalog, withCodegenTranslations } from '../features/model-i18n/modelTranslation';
 import { withCodegenProvenance } from './codegenProvenance';
 
