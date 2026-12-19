@@ -34,6 +34,21 @@ domain ModelStreamingInference {
       FAIL
     }
 
+    enum StreamTerminationStatus {
+      DRAINED
+      TERMINATED
+      PENDING
+      UNKNOWN
+    }
+
+    value StreamExecutionReference {
+      executionId: UUID
+      remoteExecutionId: String
+      allocationEpoch: Long
+    }
+
+    note "Track each provider execution before warmup. Keep the allocation reserved until drain or termination is confirmed for the matching execution and allocation epoch."
+
     value StreamServingIdentity {
       servingWorkerId: UUID
       servingWorkerEpoch: UUID

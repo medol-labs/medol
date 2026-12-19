@@ -85,6 +85,7 @@ domain ModelIntegration {
     }
 
     note "The directory owns immutable transport revisions. AI instructions, business output types, inference schemas and execution policies belong to callers."
+    note "A streaming adapter must register its execution before remote work starts. Correlate warmup and inference with the remote execution identifier. Local transport closure alone cannot confirm remote termination."
     note "Streaming is opt-in on both revisions. Absent streaming metadata preserves the original digest and grants no streaming capability. Keep session policy, admission, leases and frame traffic outside the directory."
     note "Freeze ModelStreamingRouteSnapshot from published revisions only. Select Invoke for repeated unary or Stream for native streaming. Verify the selected action and effective capabilities against the adapter and route digest on recovery."
     risk "Allow only authorized destinations and credential references. Never record credential values. Emergency revocation overrides historical routes."

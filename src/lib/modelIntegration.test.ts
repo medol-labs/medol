@@ -337,6 +337,10 @@ test('streaming sessions pin an authorized binding and fence control acknowledge
 
 test('stream allocations fence workers, preserve lease revisions and isolate owner telemetry', () => {
   const model = build(['import data-access', streaming].join('\n'));
+  assert.deepEqual(model.valueTypes.find(t => t.name === 'StreamTerminationStatus')?.values,
+    ['DRAINED','TERMINATED','PENDING','UNKNOWN']);
+  assert.deepEqual(model.valueTypes.find(t => t.name === 'StreamExecutionReference')?.fields?.map(f => f.name),
+    ['executionId','remoteExecutionId','allocationEpoch']);
   assert.deepEqual(model.valueTypes.find(t => t.name === 'StreamServingIdentity')?.fields?.map(f => f.name),
     ['servingWorkerId', 'servingWorkerEpoch', 'authorizationGeneration', 'executionGeneration']);
   const edges = model.transitions.filter(t => t.owner.name === 'StreamAllocation');
