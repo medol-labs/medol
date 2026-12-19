@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseMedol } from './dslParser';
-import { MedolValidationError, medolToCodegenModel } from './dslToConfig';
+import { MedolValidationError, medolToCodegenModel, modelToCodegenModel } from './dslToConfig';
 
 const diagnosticsFor = (medol: string): string[] => parseMedol(medol).diagnostics;
 
@@ -19,6 +19,14 @@ test('validates overall user journey stages and transitions', () => {
   assert.equal(valid.userJourneys?.[0].transitions.length, 1);
   assert.equal(valid.userJourneys?.[0].transitions[0].condition, 'Organization is ready');
   assert.equal(valid.userJourneys?.[0].stages[1].contextId, valid.contexts[1].id);
+  const exported = modelToCodegenModel(valid);
+  const journey = exported.userJourneys![0];
+  assert.equal(journey.domain, 'Demo');
+  assert.equal(journey.stages[1].contextId, exported.contexts[1].id);
+  assert.deepEqual(journey.transitions, [{
+    source: journey.stages[0].id, target: journey.stages[1].id, condition: 'Organization is ready'
+  }]);
+  assert.equal('sourceRange' in journey, false);
 
   const invalid = diagnosticsFor(`domain Demo {
     context Organizations {}
@@ -47,6 +55,25 @@ test('keeps context-local actor and steps journeys compatible', () => {
   assert.equal(parsed.userJourneys?.[0].context, 'Accounts');
   assert.deepEqual(parsed.userJourneys?.[0].stages.map((stage) => stage.name), ['RegistrationForm', 'AccountCatalog']);
   assert.equal(parsed.userJourneys?.[0].transitions.length, 1);
+  const journey = modelToCodegenModel(parsed).userJourneys![0];
+  assert.equal(journey.actor, 'Administrator');
+  assert.equal(journey.context, 'Accounts');
+  assert.equal(journey.transitions[0].target, journey.stages[1].id);
+});
+
+test('export retains context integrations and labelled edges without synthesizing command slices', () => {
+  const model = medolToCodegenModel(`context Sales {
+    integration Bridge { source Store target Stock }
+    slice Place { command Place {} event Placed {} }
+    readmodel Orders { subscribe Placed }
+  }`);
+  assert.equal(model.slices.length, 1);
+  const [bridge, orders] = model.contexts[0].standaloneElements!;
+  assert.deepEqual([bridge.type, bridge.source, bridge.target], ['INTEGRATION', 'Store', 'Stock']);
+  assert.equal(orders.type, 'READMODEL');
+  assert.deepEqual(model.relationships?.filter(link => link.label === 'updates'), [
+    {source: model.slices[0].events[0].id, target: orders.id, label: 'updates'}
+  ]);
 });
 
 test('parses derived read model lookups with composite keys', () => {

@@ -15,6 +15,8 @@ import { reactionDiagnostics } from './reactionSemantics';
 import { analyzeFieldLineage, FieldSourceValidationError } from './fieldLineage';
 
 export interface CodegenModel {
+  userJourneys?: CodegenUserJourney[];
+  relationships?: Array<{ source: string; target: string; label: string }>;
   queryAccessChecks?: import('./queryAccess').QueryAccessCheck[];
   modelIntegration?: ModelIntegrationContract;
   agentAssistance?: AgentAssistanceContract;
@@ -95,7 +97,23 @@ export interface CodegenFrontendApplicationContext {
   slices?: Array<{ id: string; name: string; title: string }>;
 }
 
+export interface CodegenUserJourney {
+  id: string;
+  name: string;
+  title: string;
+  domain?: string;
+  context?: string;
+  actor?: string;
+  stages: Array<{ id: string; name: string; context: string; contextId?: string }>;
+  transitions: Array<{ source: string; target: string; condition?: string }>;
+}
+
 export interface CodegenContext {
+  standaloneElements?: Array<Omit<CodegenElement, 'slice' | 'type'> & {
+    type: 'READMODEL' | 'PROCESSOR' | 'INTEGRATION';
+    source?: string;
+    target?: string;
+  }>;
   id: string;
   name: string;
   title: string;
@@ -208,6 +226,7 @@ export interface CodegenTransitionOwner {
 }
 
 export interface CodegenSlice {
+  startsLifecycle?: boolean;
   id: string;
   index: number;
   name: string;
@@ -571,7 +590,39 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
     }
   }
 
+  // Structural links retain the declared relation. Runtime dependencies also
+  // include inferred links and intentionally deduplicate pairs of endpoints.
+  const references = new Map<string, string>();
+  for (const context of model.contexts) {
+    for (const element of [...context.looseElements, ...allContextSlices(context).flatMap(slice => slice.elements)]) {
+      if (element.kind === 'hotspot' || element.kind === 'aggregate') continue;
+      const key = element.kind === 'actor' ? `context/${context.name}/actor/${element.name}` : element.id;
+      references.set(element.id, stableId(element.kind, key));
+    }
+  }
+  const relationships = model.edges.flatMap(edge => {
+    const source = references.get(edge.source);
+    const target = references.get(edge.target);
+    return source && target && edge.label ? [{source, target, label: edge.label}] : [];
+  });
   const exported: CodegenModel = {
+    ...(relationships.length ? {relationships} : {}),
+    ...(model.userJourneys?.length ? {userJourneys: model.userJourneys.map(journey => ({
+      id: stableId('journey', journey.id),
+      name: journey.name,
+      title: humanize(journey.name),
+      ...(journey.domain ? {domain: model.domains.find(domain => domain.id === journey.domain)?.name ?? journey.domain} : {}),
+      ...(journey.context ? {context: journey.context} : {}),
+      ...(journey.actor ? {actor: journey.actor} : {}),
+      stages: journey.stages.map(stage => ({
+        id: stableId('stage', stage.id), name: stage.name, context: stage.context,
+        ...(stage.contextId ? {contextId: stableId('context', stage.contextId)} : {})
+      })),
+      transitions: journey.transitions.map(link => ({
+        source: stableId('stage', link.source), target: stableId('stage', link.target),
+        ...(link.condition !== undefined ? {condition: link.condition} : {})
+      }))
+    }))} : {}),
     ...(queries.checks.length ? {queryAccessChecks: queries.checks} : {}),
     rootPackage: 'tech.medo',
     ...(model.domains[0] ? { domain: model.domains[0].name } : {}),
@@ -634,6 +685,24 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
     ...(model.defaultAccessPolicy ? { defaultAccessPolicy: model.defaultAccessPolicy } : {}),
     ...(runtime.capability ? { tenancy: runtime.capability } : {}),
     contexts: model.contexts.map((contextItem) => ({
+      ...(contextItem.looseElements.length ? {
+        standaloneElements: contextItem.looseElements.map(element => {
+          if (element.kind === 'integration') {
+            return {
+              id: stableId('integration', element.id), type: 'INTEGRATION' as const,
+              name: element.name, title: humanize(element.name), modelContext: contextItem.name,
+              source: element.fields.find(field => field.name === 'source')?.type,
+              target: element.fields.find(field => field.name === 'target')?.type,
+              fields: [], dependencies: []
+            };
+          }
+          const type = element.kind === 'readmodel' ? 'READMODEL' : 'PROCESSOR';
+          const {slice: _slice, ...definition} = toCodegenElement(element, type, undefined,
+            contextItem.name, '', dependenciesByElementId, false, element.ui, false,
+            readmodelsByReference, capabilityProvidersByReadModel);
+          return {...definition, type} as const;
+        })
+      } : {}),
       id: stableId('context', contextItem.id),
       name: contextItem.name,
       title: humanize(contextItem.name),
@@ -1067,6 +1136,7 @@ const toCodegenSlice = (
   return {
     id: stableId('slice', slice.id),
     index,
+    ...(slice.startsLifecycle ? {startsLifecycle: true} : {}),
     name: slice.name,
     title: humanize(slice.name),
     chapter: context,

@@ -7,8 +7,8 @@ the project root. Docker and a POSIX shell are enough; Node is in the images.
 Build the two local development tags in this repository first:
 
 ```sh
-docker build --target exporter -f Dockerfile.project -t medol-export:p1 .
-docker build -f Dockerfile.project -t medol-project:p1 .
+docker build --target exporter -f Dockerfile.project -t medol-export:p1.2 .
+docker build -f Dockerfile.project -t medol-project:p1.2 .
 ```
 
 ```sh
@@ -32,6 +32,9 @@ cases in the business repository. The Documents and Journey Acceptance screens
 and their APIs are unavailable in project mode. Legacy SQLite workspaces and
 standalone documentation CLIs remain available; historical reviews and authored
 documents are not migrated or approved by exporting the model.
+
+See [Export coverage and migration boundaries](docs/export-coverage.md) for
+the mapping from editor semantics to project deliverables.
 
 Use an existing Git checkout containing `.medol/source.medol`. From this repository:
 
@@ -228,6 +231,15 @@ rules, review meanings, and current expression boundaries.
 [Interaction and Execution](docs/interaction-execution.md) covers generated Axon5 and Refine result observation and the Axon5 execution runtime. [ModelInference integration](docs/model-inference-execution.md) describes post-commit dispatch and shared execution profiles.
 
 ## Journey Acceptance
+
+In project mode run `./medol export` and use the optional Simulation target
+in the application repository. See its generated `JOURNEYS.md` and
+`src/journey-acceptance.mjs` for authoring, review and revision. The model
+export describes possible steps, not approvals. To move a legacy reviewed
+case, export its v1 bundle and matching model, then use Simulation adoption
+or start a new draft from that bundle and review against the current model.
+
+### Legacy SQLite workspaces
 
 Open **Journey Acceptance** from the workspace header and select a saved model version.
 New cases open directly in the business action chooser. Edit starting conditions, actions,
@@ -527,7 +539,16 @@ The web toolkit processes one unit per request and stores completed entries imme
 
 After translation, the toolkit saves a `Model Translation Glossary` document in the Documents preview. The glossary is split by context and slice and includes MEDOL source references, so the explorer's document locator can jump from a model item to its translation table. Chinese PRD, software design, database design, process, test outline, installation manual, and user manual generation read the stored model translations first and use the same terminology instead of translating a whole generated document in one large model call.
 
-## Generate PRD Markdown
+## Project documents
+
+Use the code generator's `docs` target with `mode: documentation` for the nine
+standard Markdown outputs. Set `generators.docs.kinds` to select a subset or
+omit it for the complete set. Refresh with `./medol export` and
+`./medol generate --target docs` after enabling the target. Generated files,
+section references and use-case snapshots belong to the business project.
+The commands below are retained for legacy exports and optional AI review.
+
+## Generate PRD Markdown (legacy)
 
 ```bash
 npm run prd:generate -- examples/federation.medol
@@ -565,7 +586,7 @@ npm run docs:generate -- examples/fl/federation-learning.medol --kind=software-d
 The model receives a bounded sample of generated content and source facts. Its evidence-linked suggestions are appended as a separate, unapproved review section; it does not rewrite requirements, tables, identifiers, diagrams, or the deterministic body. Missing provider configuration or a failed request leaves the original document intact. Human review is required before moving any suggestion into delivery text.
 The CLI loads the Medol project's `.env` only when `--enhance-with-ai` is specified; variables already present in the process environment take precedence.
 
-## Generate Design Documents
+## Generate Design Documents (legacy)
 
 The documentation generator builds a deterministic documentation model from `EmModel`, then renders:
 

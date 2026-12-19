@@ -1037,7 +1037,7 @@ test('exports concept lifecycle states and qualified readmodel field types', () 
 });
 
 test('retains every lifecycle reaction and deduplicates allowed source states', () => {
-  const parsed = parseMedol(`
+  const source = `
     context Equipment {
       slice Register {
         startsLifecycle
@@ -1084,12 +1084,21 @@ test('retains every lifecycle reaction and deduplicates allowed source states', 
         slice ExtendCalibration
       }
     }
-  `);
+  `;
+  const mixed = parseMedol(source);
+  assert.deepEqual(mixed.diagnostics, []);
+  const external = modelToCodegenModel(mixed).transitions.find(item => item.command?.name === 'Calibrate');
+  assert.equal(external?.triggers?.length, 5);
+  assert.equal(external?.from, undefined);
+  assert.equal(external?.fromStates, undefined);
+  assert.equal(mixed.edges.filter(edge => edge.label === 'reactsTo').length, 7);
+
+  const parsed = parseMedol(source.replace('reactsTo OtherReady', ''));
   assert.deepEqual(parsed.diagnostics, []);
   const transition = modelToCodegenModel(parsed).transitions.find(item => item.command?.name === 'Calibrate');
   assert.deepEqual(transition?.fromStates, ['Registered', 'AwaitingCalibration', 'Available']);
-  assert.equal(transition?.triggers?.length, 5);
-  assert.equal(parsed.edges.filter(edge => edge.label === 'reactsTo').length, 7);
+  assert.equal(transition?.triggers?.length, 4);
+  assert.equal(parsed.edges.filter(edge => edge.label === 'reactsTo').length, 6);
 });
 
 test('derives codegen transitions from lifecycle state changes and reactsTo', () => {
