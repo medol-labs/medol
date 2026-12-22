@@ -129,6 +129,39 @@ context Orders {
 
 The parser records SERIAL or KEYED in EmModel. Each resolved key binding carries
 the event identity, publishing context, field, type and source location.
+### CodegenModel sequencing v1
+
+The compiler exports a per-consumer `sequencing` contract after resolving event
+references and types. Explicit serial declarations produce only
+`{"version":1,"mode":"SERIAL","origin":"EXPLICIT"}`. A keyed contract also contains
+a target and one binding per inbound event, sorted by publishing context and event name.
+Each binding carries the exported event ID, context, event name, a one-member path
+and the original scalar type. Display names and file locations do not participate.
+
+Explicit declarations take precedence. A projection without a declaration can receive
+`origin: "PROJECTION_ID"` only when the single non-generated ID has a direct, complete
+and unambiguous mapping verified against event references and inbound dependencies.
+The compiler skips automatic inference for projection extensions, todo lists, lookup
+projections and synchronization sources. This proof covers the model only. Generated
+handlers, custom updaters, side effects and shared processor groups still require
+generator checks before activation.
+
+Automations require an explicit choice. When one outbound command directly maps
+its sole ID from the selected event field, the target uses its unique lifecycle
+owner, aggregate or command. Otherwise the target stays scoped to the event field.
+This does not prove a shared identity across different events.
+
+Run the following checks from the MEDOL directory.
+
+```sh
+npm run --silent medol:check-sequencing -- source.medol
+npm run --silent medol:check-sequencing -- codegen-model.json --strict
+```
+
+Both commands emit JSON with resolved contracts and consumers requiring review.
+The JSON check validates existing contracts without inferring missing ones. Invalid
+versions, bindings or targets fail the check. By default legacy consumers without
+a contract stay unconfigured. Strict mode also fails when any consumer needs review.
 These declarations alone do not change runtime scheduling.
 
 ## Lifecycle Compatibility

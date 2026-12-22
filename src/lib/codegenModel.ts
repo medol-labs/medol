@@ -1,3 +1,5 @@
+import { compileSequencing, type CodegenSequencing, type SequenceDeclaration } from './codegenSequencing';
+export { validateCodegenSequencing, type CodegenSequencing, type CodegenSequenceBinding } from './codegenSequencing';
 import { eventIndex, unresolvedEvents } from './eventReferences';
 import { queryAccess } from './queryAccess';
 import { accessPolicyDiagnostics } from './accessPolicies';
@@ -261,6 +263,7 @@ export interface CodegenAggregateRef {
 }
 
 export interface CodegenElement {
+  sequencing?: CodegenSequencing;
   projectionExtension?: { capability: 'system-notification'; role: 'catalog' | 'summary'; batchEventId: string };
   id: string;
   name: string;
@@ -455,6 +458,8 @@ export interface CodegenSpecificationReject {
 }
 
 export const modelToCodegenModel = (model: EmModel): CodegenModel => {
+  const sequenceErrors = model.diagnostics.filter(message => / sequence: |duplicate sequence declaration/.test(message));
+  if (sequenceErrors.length) throw new Error(sequenceErrors.join('\n'));
   const eventErrors = unresolvedEvents(model);
   if (eventErrors.length) throw new Error(eventErrors.join('\n'));
   const aiDiagnostics = aiPortDiagnostics(model);
@@ -503,6 +508,7 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
 
     }
 
+    for (const element of contextItem.looseElements) elementsById.set(element.id, element);
     for (const slice of allContextSlices(contextItem)) {
       for (const element of slice.elements) {
         elementsById.set(element.id, element);
@@ -802,24 +808,39 @@ export const modelToCodegenModel = (model: EmModel): CodegenModel => {
   };
   bindEventReferences(exported, lineage);
   bindTypeReferences(exported);
+  const declarations = new Map<string, SequenceDeclaration>();
+  for (const element of elementsById.values()) {
+    const sequence = element.sequencing;
+    if (!sequence) continue;
+    const id = stableId(element.kind, element.id);
+    declarations.set(id, sequence.mode === 'SERIAL' ? {mode: 'SERIAL'} : {
+      mode: 'KEYED',
+      bindings: sequence.bindings.map(b => ({
+        eventId: stableId('event', b.eventId), context: b.context, event: b.event, path: [b.field], type: b.type
+      }))
+    });
+  }
+  compileSequencing(exported, declarations);
   return exported;
 };
 
 function bindEventReferences(model: CodegenModel, lineage: ReturnType<typeof analyzeFieldLineage>): void {
   const definitions = new Map(model.slices.flatMap(s => s.events.map(event => [event.id, event] as const)));
   const fields = new Map<string, CodegenField>();
-  for (const slice of model.slices) {
-    for (const element of [...slice.commands, ...slice.events, ...slice.readmodels, ...slice.processors, ...slice.screens]) {
-      for (const dependency of element.dependencies) {
-        const event = definitions.get(dependency.id);
-        if (event) {
-          dependency.context = event.modelContext;
-          dependency.name = event.name;
-        }
+  const elements = [
+    ...model.slices.flatMap(s => [...s.commands, ...s.events, ...s.readmodels, ...s.processors, ...s.screens]),
+    ...model.contexts.flatMap(c => c.standaloneElements ?? [])
+  ];
+  for (const element of elements) {
+    for (const dependency of element.dependencies) {
+      const event = definitions.get(dependency.id);
+      if (event) {
+        dependency.context = event.modelContext;
+        dependency.name = event.name;
       }
-      for (const field of element.fields) fields.set(`${element.id}/field/${field.name}`, field);
-      for (const field of element.resultFields ?? []) fields.set(`${element.id}/result/${field.name}`, field);
     }
+    for (const field of element.fields) fields.set(`${element.id}/field/${field.name}`, field);
+    for (const field of element.resultFields ?? []) fields.set(`${element.id}/result/${field.name}`, field);
   }
   for (const field of lineage.fields) {
     if (!field.eventSources?.length) continue;
