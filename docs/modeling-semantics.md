@@ -96,6 +96,41 @@ Here Recorded triggers the automation; the automation emits Notify. Moving the
 command above or below the automation does not change the response relationship.
 No additional keyword is needed.
 
+## Explicit event sequencing
+
+An event-driven automation or asynchronous read model may declare one sequencing policy.
+Omitting the declaration leaves `EmElement.sequencing` absent.
+
+```medol
+context Orders {
+  slice Publish {
+    event Started { itemId: UUID id }
+    event Finished { targetId: UUID id }
+  }
+  slice Observe {
+    automation Notify { on Started sequence by Started.itemId }
+    automation Audit { on Started on Finished sequence serial }
+    readmodel Progress[] {
+      subscribe Started
+      subscribe Finished
+      sequence by rowId
+      rowId: UUID id from Started.itemId, Finished.targetId
+    }
+  }
+}
+```
+
+- An automation names a direct trigger field using `Event.field` or `Context.Event.field`.
+  Use `sequence serial` for fan-out and for multiple distinct triggers.
+- A read model names its single ID field. Its direct `from` mappings must supply
+  exactly one source for each subscribed event, with matching key types.
+- Keys must be required scalar UUID, Long or String fields. Qualify ambiguous events
+  with their publishing context. Sync projections and todo triggers are ineligible.
+
+The parser records SERIAL or KEYED in EmModel. Each resolved key binding carries
+the event identity, publishing context, field, type and source location.
+These declarations alone do not change runtime scheduling.
+
 ## Lifecycle Compatibility
 
 The existing export contract still uses same-owner reaction history to populate

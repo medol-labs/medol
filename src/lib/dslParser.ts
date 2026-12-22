@@ -1,3 +1,4 @@
+import { resolveSequencing } from './sequencing';
 import { eventIndex } from './eventReferences';
 import { createDefaultCoreModule, createDefaultSharedCoreModule, EmptyFileSystem, inject, type AstNode, type RootCstNode } from 'langium';
 import { MedolGeneratedModule, MedolGeneratedSharedModule } from '../language/generated/module';
@@ -56,6 +57,7 @@ import {
   isStructuredValueType,
   isStringLiteral,
   isSubscription,
+  isSequenceDeclaration,
   isTarget,
   isTypeFormatConstraint,
   isTypeLengthConstraint,
@@ -214,6 +216,7 @@ export const parseMedolSources = (sources: MedolSource[]): EmModel => {
     }
 
     validateReferences(model);
+    for (const issue of resolveSequencing(model)) addDiagnostic(model, issue);
     const semanticMessages = validateSemanticModel(ast, model);
     const semanticDetails = locateSemanticDiagnostics(
       ast,
@@ -1057,6 +1060,9 @@ const parseElement = (
   node: AstCommand | AstEvent | AstReadModel | AstAutomation | AstSpecification | AstIntegration,
   scopeId: string
 ): EmElement => {
+  const declarations = isReadModel(node) || isAutomation(node)
+    ? node.elements.filter(isSequenceDeclaration) : [];
+  const sequence = declarations.length === 1 ? declarations[0] : undefined;
   const kind = isReadModel(node)
     ? 'readmodel'
     : isSpecification(node)
@@ -1068,6 +1074,10 @@ const parseElement = (
     kind: kind as EmElement['kind'],
     name: safeName(node.name, 'UnnamedElement'),
     fields: parseElementFields(node),
+    ...(sequence ? { sequencing: sequence.serial
+      ? { mode: 'SERIAL' as const, ...withSourceRange(sequence) }
+      : { mode: 'KEYED' as const, source: sequence.source ? formatFieldSource(sequence.source) : '',
+          bindings: [], ...withSourceRange(sequence) } } : {}),
     ...(isCommand(node) ? { resultFields: parseCommandResultFields(node) } : {}),
     ...(isCommand(node) ? parseClientEffect(node) : {}),
     ...withSourceRange(node),

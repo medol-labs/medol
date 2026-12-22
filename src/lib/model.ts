@@ -51,7 +51,24 @@ export interface EmQueryGrant {
   actions: Array<'read' | 'list'>;
 }
 
+export type EmSequenceKeyType = 'UUID' | 'Long' | 'String';
+
+export interface EmSequenceBinding {
+  eventId: string;
+  context: string;
+  event: string;
+  field: string;
+  type: EmSequenceKeyType;
+  sourceRange?: MedolSourceRange;
+}
+
+// The declared path stays available even when resolution fails in an incomplete editor document.
+export type EmSequencing =
+  | { mode: 'SERIAL'; sourceRange?: MedolSourceRange }
+  | { mode: 'KEYED'; source: string; bindings: EmSequenceBinding[]; sourceRange?: MedolSourceRange };
+
 export interface EmElement {
+  sequencing?: EmSequencing;
   id: string;
   kind: EmElementKind;
   name: string;

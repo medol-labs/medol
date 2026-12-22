@@ -7,7 +7,7 @@
 import * as langium from 'langium';
 
 export const MedolTerminals = {
-    ID: /[_a-zA-Z][\w_]*/,
+    IDENTIFIER: /[_a-zA-Z][\w_]*/,
     MULTILINE_STRING: /"""[\s\S]*?"""/,
     STRING: /"([^"\\]|\\.)*"|'([^'\\]|\\.)*'/,
     NUMBER: /-?[0-9]+(\.[0-9]+)?/,
@@ -147,6 +147,8 @@ export type MedolKeywordNames =
     | "risk"
     | "rule"
     | "scenario"
+    | "sequence"
+    | "serial"
     | "share"
     | "slice"
     | "source"
@@ -220,7 +222,7 @@ export function isAccessFieldRule(item: unknown): item is AccessFieldRule {
 export interface AccessPolicy extends langium.AstNode {
     readonly $container: Domain | Model;
     readonly $type: 'AccessPolicy';
-    name: string;
+    name: ID;
     rules: Array<AccessPolicyRule>;
 }
 
@@ -268,7 +270,7 @@ export function isAccessScopeRule(item: unknown): item is AccessScopeRule {
 export interface ActorRef extends langium.AstNode {
     readonly $container: Slice | UserJourney;
     readonly $type: 'ActorRef';
-    actor: string;
+    actor: ID;
 }
 
 export const ActorRef = {
@@ -320,7 +322,7 @@ export interface Automation extends langium.AstNode {
     readonly $container: Context | Slice;
     readonly $type: 'Automation';
     elements: Array<AutomationElement>;
-    name: string;
+    name: ID;
 }
 
 export const Automation = {
@@ -348,7 +350,7 @@ export function isAutomationCapabilityUse(item: unknown): item is AutomationCapa
     return reflection.isInstance(item, AutomationCapabilityUse.$type);
 }
 
-export type AutomationElement = AutomationCapabilityUse | AutomationTrigger | Condition | Emits | FanOut;
+export type AutomationElement = AutomationCapabilityUse | AutomationTrigger | Condition | Emits | FanOut | SequenceDeclaration;
 
 export const AutomationElement = {
     $type: 'AutomationElement'
@@ -412,7 +414,7 @@ export function isBooleanLiteral(item: unknown): item is BooleanLiteral {
 export interface CapabilityActors extends langium.AstNode {
     readonly $container: CapabilityExtension;
     readonly $type: 'CapabilityActors';
-    actors: Array<string>;
+    actors: Array<ID>;
 }
 
 export const CapabilityActors = {
@@ -470,10 +472,10 @@ export function isCapabilityProvider(item: unknown): item is CapabilityProvider 
     return reflection.isInstance(item, CapabilityProvider.$type);
 }
 
-export type CapabilityProviderKind = 'export' | 'import' | string;
+export type CapabilityProviderKind = 'export' | 'import' | ID;
 
 export function isCapabilityProviderKind(item: unknown): item is CapabilityProviderKind {
-    return item === 'export' || item === 'import' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
+    return isID(item) || item === 'export' || item === 'import';
 }
 
 export interface CapabilityProviderMapping extends langium.AstNode {
@@ -519,8 +521,8 @@ export function isClientEffect(item: unknown): item is ClientEffect {
 export interface ClientEffectOption extends langium.AstNode {
     readonly $container: ClientEffect;
     readonly $type: 'ClientEffectOption';
-    name: string;
-    value: string;
+    name: ID;
+    value: ID | string;
 }
 
 export const ClientEffectOption = {
@@ -543,7 +545,7 @@ export interface Command extends langium.AstNode {
     readonly $container: Integration | Slice;
     readonly $type: 'Command';
     elements: Array<CommandElement>;
-    name: string;
+    name: ID;
 }
 
 export const Command = {
@@ -570,7 +572,7 @@ export interface CommandResult extends langium.AstNode {
     readonly $container: Command;
     readonly $type: 'CommandResult';
     fields: Array<Field>;
-    name?: string;
+    name?: ID;
 }
 
 export const CommandResult = {
@@ -602,7 +604,7 @@ export interface Concept extends langium.AstNode {
     readonly $container: Context;
     readonly $type: 'Concept';
     features: Array<ConceptFeature>;
-    name: string;
+    name: ID;
 }
 
 export const Concept = {
@@ -659,7 +661,7 @@ export interface Context extends langium.AstNode {
     readonly $container: Domain | Model;
     readonly $type: 'Context';
     elements: Array<ContextElement>;
-    name: string;
+    name: ID;
 }
 
 export const Context = {
@@ -700,7 +702,7 @@ export function isDecision(item: unknown): item is Decision {
 export interface DefaultAccess extends langium.AstNode {
     readonly $container: Domain | Model;
     readonly $type: 'DefaultAccess';
-    policy: string;
+    policy: ID;
 }
 
 export const DefaultAccess = {
@@ -716,7 +718,7 @@ export interface Deployment extends langium.AstNode {
     readonly $container: Domain | Model;
     readonly $type: 'Deployment';
     contexts: Array<DeploymentContext>;
-    name: string;
+    name: ID;
 }
 
 export const Deployment = {
@@ -732,7 +734,7 @@ export function isDeployment(item: unknown): item is Deployment {
 export interface DeploymentContext extends langium.AstNode {
     readonly $container: Deployment;
     readonly $type: 'DeploymentContext';
-    context: string;
+    context: ID;
 }
 
 export const DeploymentContext = {
@@ -748,7 +750,7 @@ export interface DictionaryProvider extends langium.AstNode {
     readonly $container: ReadModel;
     readonly $type: 'DictionaryProvider';
     mappings: Array<DictionaryProviderMapping>;
-    name: string;
+    name: ID;
 }
 
 export const DictionaryProvider = {
@@ -793,7 +795,7 @@ export interface Domain extends langium.AstNode {
     defaultAccesses: Array<DefaultAccess>;
     deployments: Array<Deployment>;
     frontendApplications: Array<FrontendApplication>;
-    name: string;
+    name: ID;
     userJourneys: Array<UserJourney>;
 }
 
@@ -817,7 +819,7 @@ export interface Eligibility extends langium.AstNode {
     readonly $container: ReadModel;
     readonly $type: 'Eligibility';
     conditions: Array<Expression>;
-    profile?: string;
+    profile?: ID;
 }
 
 export const Eligibility = {
@@ -848,8 +850,8 @@ export function isEmits(item: unknown): item is Emits {
 export interface EnumType extends langium.AstNode {
     readonly $container: Context;
     readonly $type: 'EnumType';
-    name: string;
-    values: Array<string>;
+    name: ID;
+    values: Array<ID>;
 }
 
 export const EnumType = {
@@ -866,7 +868,7 @@ export interface Event extends langium.AstNode {
     readonly $container: Integration | Slice;
     readonly $type: 'Event';
     elements: Array<EventElement>;
-    name: string;
+    name: ID;
 }
 
 export const Event = {
@@ -969,7 +971,7 @@ export interface External extends langium.AstNode {
     readonly $container: Context;
     readonly $type: 'External';
     elements: Array<ExternalElement>;
-    name: string;
+    name: ID;
 }
 
 export const External = {
@@ -1000,7 +1002,7 @@ export function isExternalCapabilities(item: unknown): item is ExternalCapabilit
 export interface ExternalCapability extends langium.AstNode {
     readonly $container: ExternalCapabilities;
     readonly $type: 'ExternalCapability';
-    name: string;
+    name: ID;
     type: 'command' | 'event';
 }
 
@@ -1072,7 +1074,7 @@ export function isExternalProtocol(item: unknown): item is ExternalProtocol {
 export interface ExternalToken extends langium.AstNode {
     readonly $container: ExternalKind | ExternalProtocol;
     readonly $type: 'ExternalToken';
-    parts: Array<string>;
+    parts: Array<ID>;
 }
 
 export const ExternalToken = {
@@ -1087,7 +1089,7 @@ export function isExternalToken(item: unknown): item is ExternalToken {
 export interface FanOut extends langium.AstNode {
     readonly $container: Automation;
     readonly $type: 'FanOut';
-    alias: string;
+    alias: ID;
     source: FieldSource;
 }
 
@@ -1166,11 +1168,11 @@ export function isFieldDerivation(item: unknown): item is FieldDerivation {
 export interface FieldDetails extends langium.AstNode {
     readonly $container: Field;
     readonly $type: 'FieldDetails';
-    cacheProjection?: string;
-    cacheStrategy?: string;
+    cacheProjection?: ID;
+    cacheStrategy?: ID;
     example?: string;
     lookupKey?: LookupKey;
-    missingValuePolicy?: string;
+    missingValuePolicy?: ID;
     rule?: string;
     sourceEvent?: EventName;
     sourceField?: FieldSource;
@@ -1206,14 +1208,14 @@ export function isFieldMapping(item: unknown): item is FieldMapping {
     return reflection.isInstance(item, FieldMapping.$type);
 }
 
-export type FieldName = 'active' | 'allow' | 'code' | 'description' | 'domain' | 'eligible' | 'event' | 'export' | 'format' | 'id' | 'identity' | 'import' | 'label' | 'missing' | 'name' | 'order' | 'port' | 'read' | 'state' | 'sync' | 'type' | 'value' | string;
+export type FieldName = 'active' | 'allow' | 'code' | 'description' | 'domain' | 'eligible' | 'event' | 'export' | 'format' | 'id' | 'identity' | 'import' | 'label' | 'missing' | 'name' | 'order' | 'port' | 'read' | 'state' | 'sync' | 'type' | 'value' | ID;
 
 export function isFieldName(item: unknown): item is FieldName {
-    return item === 'identity' || item === 'read' || item === 'allow' || item === 'active' || item === 'code' || item === 'description' || item === 'domain' || item === 'eligible' || item === 'event' || item === 'export' || item === 'format' || item === 'id' || item === 'import' || item === 'label' || item === 'missing' || item === 'name' || item === 'order' || item === 'port' || item === 'state' || item === 'sync' || item === 'type' || item === 'value' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
+    return isID(item) || item === 'identity' || item === 'read' || item === 'allow' || item === 'active' || item === 'code' || item === 'description' || item === 'domain' || item === 'eligible' || item === 'event' || item === 'export' || item === 'format' || item === 'id' || item === 'import' || item === 'label' || item === 'missing' || item === 'name' || item === 'order' || item === 'port' || item === 'state' || item === 'sync' || item === 'type' || item === 'value';
 }
 
 export interface FieldSource extends langium.AstNode {
-    readonly $container: AccessFieldRule | AccessScopeRule | AssertValidation | CapabilityExtension | CapabilityProvider | Exportable | FanOut | Field | FieldDerivation | FieldDetails | FieldSourceMapping | Importable | LookupKey | Notifiable | ReadModel | RefExpr | SyncFilter | UniqueValidation;
+    readonly $container: AccessFieldRule | AccessScopeRule | AssertValidation | CapabilityExtension | CapabilityProvider | Exportable | FanOut | Field | FieldDerivation | FieldDetails | FieldSourceMapping | Importable | LookupKey | Notifiable | ReadModel | RefExpr | SequenceDeclaration | SyncFilter | UniqueValidation;
     readonly $type: 'FieldSource';
     parts: Array<FieldName>;
 }
@@ -1246,7 +1248,7 @@ export interface FrontendApplication extends langium.AstNode {
     readonly $container: Domain | Model;
     readonly $type: 'FrontendApplication';
     includes: Array<FrontendInclude>;
-    name: string;
+    name: ID;
 }
 
 export const FrontendApplication = {
@@ -1262,9 +1264,9 @@ export function isFrontendApplication(item: unknown): item is FrontendApplicatio
 export interface FrontendInclude extends langium.AstNode {
     readonly $container: FrontendApplication;
     readonly $type: 'FrontendInclude';
-    backend?: string;
-    context: string;
-    slice?: string;
+    backend?: ID;
+    context: ID;
+    slice?: ID;
 }
 
 export const FrontendInclude = {
@@ -1310,11 +1312,17 @@ export function isHotspot(item: unknown): item is Hotspot {
     return reflection.isInstance(item, Hotspot.$type);
 }
 
+export type ID = 'sequence' | 'serial' | string;
+
+export function isID(item: unknown): item is ID {
+    return item === 'sequence' || item === 'serial' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
+}
+
 export interface Import extends langium.AstNode {
     readonly $container: Model;
     readonly $type: 'Import';
-    alias?: string;
-    deployment?: string;
+    alias?: ID;
+    deployment?: ID;
     module?: ImportModuleName;
     path?: string;
 }
@@ -1352,17 +1360,17 @@ export function isImportModuleName(item: unknown): item is ImportModuleName {
     return typeof item === 'string';
 }
 
-export type ImportModuleNamePart = 'access' | 'data' | 'dictionary' | 'exchange' | 'file' | 'identity' | 'integration' | 'maintenance' | 'management' | 'notification' | 'system' | string;
+export type ImportModuleNamePart = 'access' | 'data' | 'dictionary' | 'exchange' | 'file' | 'identity' | 'integration' | 'maintenance' | 'management' | 'notification' | 'system' | ID;
 
 export function isImportModuleNamePart(item: unknown): item is ImportModuleNamePart {
-    return item === 'dictionary' || item === 'data' || item === 'exchange' || item === 'file' || item === 'identity' || item === 'access' || item === 'management' || item === 'maintenance' || item === 'notification' || item === 'system' || item === 'integration' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
+    return isID(item) || item === 'dictionary' || item === 'data' || item === 'exchange' || item === 'file' || item === 'identity' || item === 'access' || item === 'management' || item === 'maintenance' || item === 'notification' || item === 'system' || item === 'integration';
 }
 
 export interface Integration extends langium.AstNode {
     readonly $container: Context;
     readonly $type: 'Integration';
     elements: Array<IntegrationElement>;
-    name: string;
+    name: ID;
 }
 
 export const Integration = {
@@ -1388,8 +1396,8 @@ export function isIntegrationElement(item: unknown): item is IntegrationElement 
 export interface JourneyStage extends langium.AstNode {
     readonly $container: UserJourney;
     readonly $type: 'JourneyStage';
-    context: string;
-    name: string;
+    context: ID;
+    name: ID;
 }
 
 export const JourneyStage = {
@@ -1406,8 +1414,8 @@ export interface JourneyTransition extends langium.AstNode {
     readonly $container: UserJourney;
     readonly $type: 'JourneyTransition';
     condition?: string;
-    source: string;
-    target: string;
+    source: ID;
+    target: ID;
 }
 
 export const JourneyTransition = {
@@ -1449,7 +1457,7 @@ export function isLookupKey(item: unknown): item is LookupKey {
 export interface Metric extends langium.AstNode {
     readonly $container: Context;
     readonly $type: 'Metric';
-    name: string;
+    name: ID;
 }
 
 export const Metric = {
@@ -1553,7 +1561,7 @@ export interface PortMarker extends langium.AstNode {
     readonly $container: Slice;
     readonly $type: 'PortMarker';
     input?: FieldName;
-    integration?: string;
+    integration?: ID;
     operation?: string;
     port: boolean;
 }
@@ -1586,10 +1594,10 @@ export function isQualifiedType(item: unknown): item is QualifiedType {
     return typeof item === 'string';
 }
 
-export type QualifiedTypePart = 'export' | 'import' | string;
+export type QualifiedTypePart = 'export' | 'import' | ID;
 
 export function isQualifiedTypePart(item: unknown): item is QualifiedTypePart {
-    return item === 'export' || item === 'import' || (typeof item === 'string' && (/[_a-zA-Z][\w_]*/.test(item)));
+    return isID(item) || item === 'export' || item === 'import';
 }
 
 export type QueryAction = 'list' | 'read';
@@ -1602,7 +1610,7 @@ export interface QueryGrant extends langium.AstNode {
     readonly $container: ReadModel;
     readonly $type: 'QueryGrant';
     actions: Array<QueryAction>;
-    actor: string;
+    actor: ID;
 }
 
 export const QueryGrant = {
@@ -1638,7 +1646,7 @@ export interface ReadModel extends langium.AstNode {
     eligibility: Array<Eligibility>;
     grants: Array<QueryGrant>;
     listElement: boolean;
-    name: string;
+    name: ID;
     source?: FieldSource;
     sync: boolean;
     syncFilters: Array<SyncFilter>;
@@ -1667,7 +1675,7 @@ export interface ReadModelAccess extends langium.AstNode {
     readonly $container: ReadModel;
     readonly $type: 'ReadModelAccess';
     bindings: Array<AccessBinding>;
-    policy?: string;
+    policy?: ID;
     rules: Array<AccessScopeRule>;
 }
 
@@ -1682,7 +1690,7 @@ export function isReadModelAccess(item: unknown): item is ReadModelAccess {
     return reflection.isInstance(item, ReadModelAccess.$type);
 }
 
-export type ReadModelElement = DictionaryProvider | Exportable | Field | Subscription;
+export type ReadModelElement = DictionaryProvider | Exportable | Field | SequenceDeclaration | Subscription;
 
 export const ReadModelElement = {
     $type: 'ReadModelElement'
@@ -1745,11 +1753,28 @@ export function isScenario(item: unknown): item is Scenario {
     return reflection.isInstance(item, Scenario.$type);
 }
 
+export interface SequenceDeclaration extends langium.AstNode {
+    readonly $container: Automation | ReadModel;
+    readonly $type: 'SequenceDeclaration';
+    serial: boolean;
+    source?: FieldSource;
+}
+
+export const SequenceDeclaration = {
+    $type: 'SequenceDeclaration',
+    serial: 'serial',
+    source: 'source'
+} as const;
+
+export function isSequenceDeclaration(item: unknown): item is SequenceDeclaration {
+    return reflection.isInstance(item, SequenceDeclaration.$type);
+}
+
 export interface Slice extends langium.AstNode {
     readonly $container: Context;
     readonly $type: 'Slice';
     elements: Array<SliceElement>;
-    name: string;
+    name: ID;
 }
 
 export const Slice = {
@@ -1776,7 +1801,7 @@ export interface SliceTag extends langium.AstNode {
     readonly $container: SliceTags;
     readonly $type: 'SliceTag';
     expression?: TagExpression;
-    name: string;
+    name: ID;
 }
 
 export const SliceTag = {
@@ -1807,7 +1832,7 @@ export function isSliceTags(item: unknown): item is SliceTags {
 export interface Source extends langium.AstNode {
     readonly $container: Integration;
     readonly $type: 'Source';
-    system: string;
+    system: ID;
 }
 
 export const Source = {
@@ -1866,7 +1891,7 @@ export function isStartsLifecycleMarker(item: unknown): item is StartsLifecycleM
 export interface State extends langium.AstNode {
     readonly $container: Concept | Slice;
     readonly $type: 'State';
-    name: string;
+    name: ID;
 }
 
 export const State = {
@@ -1922,7 +1947,7 @@ export interface StructuredValueType extends langium.AstNode {
     readonly $container: Context;
     readonly $type: 'StructuredValueType';
     fields: Array<Field>;
-    name: string;
+    name: ID;
 }
 
 export const StructuredValueType = {
@@ -1981,7 +2006,7 @@ export interface TagFunctionCall extends langium.AstNode {
     readonly $container: SliceTag | TagFunctionCall;
     readonly $type: 'TagFunctionCall';
     arguments: Array<TagExpression>;
-    function: string;
+    function: ID;
 }
 
 export const TagFunctionCall = {
@@ -1997,7 +2022,7 @@ export function isTagFunctionCall(item: unknown): item is TagFunctionCall {
 export interface TagReference extends langium.AstNode {
     readonly $container: SliceTag | TagFunctionCall;
     readonly $type: 'TagReference';
-    parts: Array<string>;
+    parts: Array<ID>;
 }
 
 export const TagReference = {
@@ -2012,7 +2037,7 @@ export function isTagReference(item: unknown): item is TagReference {
 export interface Target extends langium.AstNode {
     readonly $container: Integration;
     readonly $type: 'Target';
-    system: string;
+    system: ID;
 }
 
 export const Target = {
@@ -2046,7 +2071,7 @@ export function isThen(item: unknown): item is Then {
 export interface TypeFormatConstraint extends langium.AstNode {
     readonly $container: ValueType;
     readonly $type: 'TypeFormatConstraint';
-    format: string;
+    format: ID;
 }
 
 export const TypeFormatConstraint = {
@@ -2126,7 +2151,7 @@ export interface UiRef extends langium.AstNode {
     readonly $container: Scenario | Slice | Specification;
     readonly $type: 'UiRef';
     type?: UiType;
-    view: string;
+    view: ID;
 }
 
 export const UiRef = {
@@ -2166,7 +2191,7 @@ export interface UserJourney extends langium.AstNode {
     readonly $container: Context | Domain | Model;
     readonly $type: 'UserJourney';
     actor?: ActorRef;
-    name: string;
+    name: ID;
     stages: Array<JourneyStage>;
     steps?: Steps;
     transitions: Array<JourneyTransition>;
@@ -2210,7 +2235,7 @@ export interface ValueType extends langium.AstNode {
     readonly $type: 'ValueType';
     baseType: QualifiedType;
     constraints: Array<ValueTypeConstraint>;
-    name: string;
+    name: ID;
 }
 
 export const ValueType = {
@@ -2237,7 +2262,7 @@ export function isValueTypeConstraint(item: unknown): item is ValueTypeConstrain
 export interface ViewStep extends langium.AstNode {
     readonly $container: Steps;
     readonly $type: 'ViewStep';
-    view: string;
+    view: ID;
 }
 
 export const ViewStep = {
@@ -2358,6 +2383,7 @@ export type MedolAstType = {
     RefExpr: RefExpr
     Risk: Risk
     Scenario: Scenario
+    SequenceDeclaration: SequenceDeclaration
     Slice: Slice
     SliceElement: SliceElement
     SliceTag: SliceTag
@@ -3527,6 +3553,19 @@ export class MedolAstReflection extends langium.AbstractAstReflection {
                 }
             },
             superTypes: []
+        },
+        SequenceDeclaration: {
+            name: SequenceDeclaration.$type,
+            properties: {
+                serial: {
+                    name: SequenceDeclaration.serial,
+                    defaultValue: false
+                },
+                source: {
+                    name: SequenceDeclaration.source
+                }
+            },
+            superTypes: [AutomationElement.$type, ReadModelElement.$type]
         },
         Slice: {
             name: Slice.$type,

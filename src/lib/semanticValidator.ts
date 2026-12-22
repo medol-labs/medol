@@ -16,6 +16,7 @@ import {
   isNullLiteral,
   isPortMarker,
   isReadModel,
+  isSequenceDeclaration,
   isRefExpr,
   isSlice,
   isSliceTags,
@@ -261,6 +262,11 @@ const validateContext = (
   validateConcepts(symbols, diagnostics);
 
   for (const element of definitions) {
+    for (const consumer of isSlice(element) ? element.elements : [element]) {
+      if ((isAutomation(consumer) || isReadModel(consumer)) && consumer.elements.filter(isSequenceDeclaration).length > 1) {
+        diagnostics.push(`${consumer.$type} ${consumer.name}: duplicate sequence declaration.`);
+      }
+    }
     if (isSlice(element)) {
       validateAstSlice(element, symbols, diagnostics);
     } else if (isReadModel(element)) {

@@ -1,5 +1,5 @@
 import type { AstNode } from 'langium';
-import type { Model as AstModel } from '../language/generated/ast';
+import { isAutomation, isReadModel, isSequenceDeclaration, type Model as AstModel } from '../language/generated/ast';
 import type { MedolDiagnostic, MedolSourceRange } from './model';
 
 export type AstSourceNameResolver = (node: AstNode) => string | undefined;
@@ -46,6 +46,15 @@ const isAstNodeValue = (value: unknown): value is AstNode =>
   Boolean(value && typeof value === 'object' && typeof (value as AstNode).$type === 'string');
 
 const findDiagnosticNode = (nodes: AstNode[], message: string): AstNode | undefined => {
+  const sequence = /^(Automation|ReadModel) (\w+): duplicate sequence declaration/.exec(message);
+  if (sequence) {
+    for (const node of nodes) {
+      if ((isAutomation(node) || isReadModel(node)) && node.$type === sequence[1] && node.name === sequence[2]) {
+        const duplicate = node.elements.filter(isSequenceDeclaration)[1];
+        if (duplicate) return duplicate;
+      }
+    }
+  }
   const duplicate = /\bduplicate (type|aggregate|concept|slice|state|tag|element|field|scenario|assignment) ([A-Za-z_][\w]*)\b/.exec(message);
   if (duplicate) {
     const duplicateTypes: Record<string, string[]> = {

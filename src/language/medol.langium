@@ -332,6 +332,7 @@ SyncFilter:
 ReadModelElement:
       Field
     | Subscription
+    | SequenceDeclaration
     | DictionaryProvider
     | Exportable
 ;
@@ -416,10 +417,15 @@ Automation:
 
 AutomationElement:
       AutomationTrigger
+    | SequenceDeclaration
     | AutomationCapabilityUse
     | Condition
     | FanOut
     | Emits
+;
+
+SequenceDeclaration:
+    'sequence' (serial?='serial' | 'by' source=FieldSource)
 ;
 
 AutomationCapabilityUse:
@@ -778,7 +784,12 @@ NullLiteral:
     {infer NullLiteral} 'null'
 ;
 
-terminal ID returns string:
+// Keep the new keywords available as identifiers, including existing sequence fields.
+ID returns string:
+    IDENTIFIER | 'sequence' | 'serial'
+;
+
+terminal IDENTIFIER returns string:
     /[_a-zA-Z][\w_]*/;
 
 terminal MULTILINE_STRING returns string:
