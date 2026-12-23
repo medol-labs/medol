@@ -284,3 +284,24 @@ test('service class is server assigned, frozen across attempts and independent o
       f.name === 'serviceClass' && f.type === 'InferenceServiceClass' && f.query), name);
   }
 });
+
+test('start and both dispatch automations sequence on the inference task across retries', () => {
+  const { slices } = inferenceModel();
+  const expected = new Map([
+    ['StartInference', 'InferenceTaskCreated'],
+    ['DispatchInitialInference', 'InferenceAttemptStarted'],
+    ['DispatchRetry', 'InferenceRetryStarted'],
+  ]);
+  const events = slices.flatMap(s => s.events);
+  const processors = slices.flatMap(s => s.processors).filter(p => expected.has(p.name));
+  assert.equal(processors.length, expected.size);
+  for (const [name, event] of expected) {
+    const trigger = events.find(e => e.name === event);
+    assert(trigger);
+    assert.deepEqual(processors.find(p => p.name === name)?.sequencing, {
+      version: 1, mode: 'KEYED', origin: 'EXPLICIT',
+      target: { context: 'ModelInference', name: 'InferenceTask', field: 'taskId' },
+      bindings: [{ context: 'ModelInference', eventId: trigger.id, event, type: 'UUID', path: ['taskId'] }],
+    });
+  }
+});

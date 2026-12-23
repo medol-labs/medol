@@ -358,6 +358,7 @@ domain ModelInference {
       reactsTo InferenceTaskCreated
       automation StartInference {
         on InferenceTaskCreated
+        sequence by InferenceTaskCreated.taskId
         emits StartInferenceAttempt
       }
       command StartInferenceAttempt {
@@ -1103,10 +1104,12 @@ domain ModelInference {
       reactsTo InferenceRetryStarted
       automation DispatchInitialInference {
         on InferenceAttemptStarted
+        sequence by InferenceAttemptStarted.taskId
         emits DispatchInference
       }
       automation DispatchRetry {
         on InferenceRetryStarted
+        sequence by InferenceRetryStarted.taskId
         emits DispatchInference
       }
       command DispatchInference {
